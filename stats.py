@@ -155,6 +155,12 @@ def start_temperature_reader() -> None:
     global _lhm_started
     if os.name != "nt" or _lhm_started:
         return
+    # SpeedFan is the preferred source. If its config exists, cpu_temperature()
+    # deliberately ignores LibreHardwareMonitor (its readings are unreliable on
+    # some older CPUs), so do not keep a ~100 MB LibreMonitor process alive.
+    if _speedfan_config_path() is not None:
+        _lhm_started = True
+        return
     path = _find_lhm()
     if path is None:
         return
