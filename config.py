@@ -1,0 +1,96 @@
+"""PC monitor settings shared by the monitor and the settings window."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
+
+DEFAULTS = {
+    "port": "",
+    "interval": 0.5,
+    "cpu_interval": 0.5,
+    "oled_sleep_after": 60,
+    "wake_pc_display": True,
+    "keep_pc_display_awake": False,
+    "start_monitor_on_launch": True,
+    "autostart": False,
+    "newyear_theme": True,
+    "show_cpu": True,
+    "show_freq": True,
+    "show_cpu_graph": True,
+    "show_temp": True,
+    "show_ram": True,
+    "show_ram_graph": True,
+    "show_gpu": True,
+    "show_net": True,
+}
+
+
+def _as_bool(value, default):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return default
+
+
+def normalize_config(raw: dict | None) -> dict:
+    cfg = DEFAULTS.copy()
+    if not isinstance(raw, dict):
+        return cfg
+    cfg["port"] = str(raw.get("port", "") or "").strip()
+    try:
+        cfg["interval"] = max(0.1, min(10.0, float(raw.get("interval", 0.5))))
+    except (TypeError, ValueError):
+        cfg["interval"] = DEFAULTS["interval"]
+    try:
+        cfg["cpu_interval"] = max(
+            0.5, min(10.0, float(raw.get("cpu_interval", 0.5)))
+        )
+    except (TypeError, ValueError):
+        cfg["cpu_interval"] = DEFAULTS["cpu_interval"]
+    try:
+        cfg["oled_sleep_after"] = max(
+            0, int(round(float(raw.get("oled_sleep_after", 60))))
+        )
+    except (TypeError, ValueError):
+        cfg["oled_sleep_after"] = DEFAULTS["oled_sleep_after"]
+    for key in (
+        "wake_pc_display",
+        "keep_pc_display_awake",
+        "start_monitor_on_launch",
+        "autostart",
+        "newyear_theme",
+        "show_cpu",
+        "show_freq",
+        "show_cpu_graph",
+        "show_temp",
+        "show_ram",
+        "show_ram_graph",
+        "show_gpu",
+        "show_net",
+    ):
+        cfg[key] = _as_bool(raw.get(key), DEFAULTS[key])
+    return cfg
+
+
+def load_config(path: Path | None = None) -> dict:
+    target = path or CONFIG_PATH
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    return normalize_config(raw)
+
+
+def save_config(cfg: dict, path: Path | None = None) -> None:
+    target = path or CONFIG_PATH
+    data = normalize_config(cfg)
+    target.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )

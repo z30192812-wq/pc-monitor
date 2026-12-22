@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pio/
+monitor-usb.log
+*.log
+.DS_Store
+Thumbs.db
