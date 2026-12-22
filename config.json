@@ -7,6 +7,7 @@
   "keep_pc_display_awake": false,
   "start_monitor_on_launch": true,
   "autostart": true,
+  "firmware_prompted": false,
   "newyear_theme": true,
   "show_cpu": true,
   "show_freq": true,
@@ -15,5 +16,10 @@
   "show_ram": true,
   "show_ram_graph": true,
   "show_gpu": true,
-  "show_net": true
+  "show_net": true,
+  "show_vram": true,
+  "show_net_speed": true,
+  "show_disk": true,
+  "show_fans": true,
+  "show_fps": true
 }

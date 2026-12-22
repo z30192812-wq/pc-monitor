@@ -7,9 +7,11 @@ and add the monitor to Windows startup.
 from __future__ import annotations
 
 import os
+import queue
 import random
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -17,10 +19,17 @@ import psutil
 import serial
 from serial.tools import list_ports
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 from config import CONFIG_PATH, load_config, save_config
 from display_control import wake_display
+from firmware_installer import (
+    tool_install_hint,
+    missing_tools,
+    serial_ports,
+    preferred_port,
+    upload_firmware,
+)
 
 APP_DIR = Path(__file__).resolve().parent
 MONITOR_PATH = APP_DIR / "monitor_usb.py"
@@ -186,11 +195,263 @@ def set_autostart(enabled: bool) -> tuple[bool, str]:
         return False, str(exc)
 
 
+class FirmwareDialog(tk.Toplevel):
+    """First-run / manual firmware installation dialog."""
+
+    def __init__(self, parent, on_close=None):
+        super().__init__(parent)
+        self.on_close = on_close
+        self.title("Install firmware")
+        self.geometry("620x470")
+        self.resizable(False, False)
+        self.configure(bg="#000000")
+        self.transient(parent)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+
+        self.port_var = tk.StringVar(value=preferred_port())
+        self.flash_var = tk.BooleanVar(value=False)
+        self.status_var = tk.StringVar(value="Ready.")
+        self.port_hint_var = tk.StringVar(value="")
+        self._busy = False
+        self._was_running = False
+        self._queue = queue.Queue()
+        self._dialog_closed = False
+
+        self._build_ui()
+        self._refresh_ports()
+        self.grab_set()
+        self.focus_force()
+
+    def _build_ui(self) -> None:
+        label = dict(bg="#000000", fg="#e6f2ff", font=("Segoe UI", 10))
+        title = dict(bg="#000000", fg="#ffffff", font=("Segoe UI", 19, "bold"))
+        button_style = dict(
+            bg="#12314a", fg="#ffffff", activebackground="#1d4a70",
+            activeforeground="#ffffff", relief="flat", bd=0,
+            highlightthickness=0, padx=14, pady=6, cursor="hand2",
+            font=("Segoe UI", 10),
+        )
+        check_style = dict(
+            bg="#000000", fg="#e6f2ff", selectcolor="#0b1d2e",
+            activebackground="#000000", activeforeground="#ffffff",
+            highlightthickness=0, bd=0, anchor="w",
+            font=("Segoe UI", 10),
+        )
+
+        tk.Label(
+            self, text="Install firmware", **title
+        ).place(x=30, y=24)
+        tk.Label(
+            self,
+            text=(
+                "PC Monitor needs its MicroPython firmware on the ESP32 board.\n"
+                "Connect the board with USB, choose its COM port, then click Install.\n"
+                "After installation you can change display.json for your screen."
+            ),
+            justify="left", **label,
+        ).place(x=30, y=70)
+
+        tk.Label(self, text="COM port:", **label).place(x=30, y=148)
+        self.port_combo = ttk.Combobox(
+            self, textvariable=self.port_var, width=24, state="readonly",
+            font=("Segoe UI", 10),
+        )
+        self.port_combo.place(x=115, y=146)
+        tk.Button(
+            self, text="Refresh", command=self._refresh_ports,
+            **button_style
+        ).place(x=315, y=142)
+        tk.Label(
+            self, textvariable=self.port_hint_var, bg="#000000",
+            fg="#9fb8d0", font=("Segoe UI", 9)
+        ).place(x=115, y=182)
+
+        tk.Checkbutton(
+            self,
+            text="Flash MicroPython first (ESP32-S3 only; erases board data)",
+            variable=self.flash_var, **check_style
+        ).place(x=30, y=224)
+
+        tk.Label(
+            self, textvariable=self.status_var, bg="#000000",
+            fg="#6fc3ff", font=("Segoe UI", 10)
+        ).place(x=30, y=282)
+
+        self.install_btn = tk.Button(
+            self, text="Install", command=self._on_install, **button_style
+        )
+        self.install_btn.place(x=30, y=330)
+        tk.Button(
+            self, text="Instructions", command=self._show_instructions,
+            **button_style
+        ).place(x=118, y=330)
+        tk.Button(
+            self, text="I already have it", command=self._on_already,
+            **button_style
+        ).place(x=248, y=330)
+        tk.Button(
+            self, text="Later", command=self.close, **button_style
+        ).place(x=425, y=330)
+
+        self._buttons = [
+            self.install_btn,
+        ]
+
+    def _refresh_ports(self) -> None:
+        ports = serial_ports()
+        devices = [device for device, _ in ports]
+        self.port_combo["values"] = devices
+        current = self.port_var.get().strip()
+        if current not in devices:
+            current = preferred_port() or (devices[0] if devices else "")
+            self.port_var.set(current)
+        if ports:
+            labels = ", ".join(device for device, _ in ports)
+            self.port_hint_var.set("Detected: " + labels)
+        else:
+            self.port_hint_var.set("No serial ports found.")
+        self.status_var.set(
+            "Ready." if current else "Connect the board and press Refresh."
+        )
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.install_btn.config(
+            state="disabled" if busy else "normal"
+        )
+        self.port_combo.config(state="disabled" if busy else "readonly")
+
+    def _on_install(self) -> None:
+        if self._busy:
+            return
+        port = self.port_var.get().strip()
+        if not port:
+            messagebox.showerror(
+                "Firmware", "Choose a COM port first.", parent=self
+            )
+            return
+        flash = self.flash_var.get()
+        missing = missing_tools(flash=flash)
+        if missing:
+            messagebox.showerror(
+                "Missing tools", tool_install_hint(missing), parent=self
+            )
+            return
+
+        self._was_running = bool(monitor_pids())
+        if self._was_running:
+            stop_monitor()
+        self._set_busy(True)
+        self.status_var.set("Starting...")
+        threading.Thread(
+            target=self._worker,
+            args=(port, flash),
+            daemon=True,
+        ).start()
+        self.after(100, self._poll)
+
+    def _worker(self, port: str, flash: bool) -> None:
+        try:
+            upload_firmware(
+                port,
+                progress=lambda message: self._queue.put(
+                    ("progress", message)
+                ),
+                flash_micropython_first=flash,
+            )
+        except Exception as exc:
+            self._queue.put(("error", str(exc)))
+        else:
+            self._queue.put(("done", ""))
+
+    def _poll(self) -> None:
+        if self._dialog_closed:
+            return
+        try:
+            while True:
+                kind, message = self._queue.get_nowait()
+                if kind == "progress":
+                    self.status_var.set(message)
+                elif kind == "done":
+                    self._finish(True, "")
+                    return
+                elif kind == "error":
+                    self._finish(False, message)
+                    return
+        except queue.Empty:
+            pass
+        if self._busy:
+            self.after(100, self._poll)
+
+    def _finish(self, success: bool, error: str) -> None:
+        self._set_busy(False)
+        if success:
+            cfg = load_config()
+            cfg["firmware_prompted"] = True
+            save_config(cfg)
+            self.status_var.set("Firmware installed.")
+            if self._was_running:
+                start_monitor()
+            messagebox.showinfo(
+                "Firmware", "Firmware installed successfully.", parent=self
+            )
+            self.close()
+            return
+        self.status_var.set("Installation failed.")
+        if self._was_running:
+            start_monitor()
+        messagebox.showerror("Firmware installation failed", error, parent=self)
+
+    def _show_instructions(self) -> None:
+        readme = APP_DIR / "README.md"
+        if os.name == "nt":
+            try:
+                os.startfile(str(readme))
+                return
+            except OSError:
+                pass
+        messagebox.showinfo(
+            "Firmware instructions",
+            "See README.md → Quick start: download and upload.\n\n"
+            "1. Install mpremote and esptool:\n"
+            "   python -m pip install mpremote esptool\n"
+            "2. If the board has no MicroPython, flash the ESP32-S3 image.\n"
+            "3. Upload main.py, display.json and the display drivers.\n"
+            "4. Restart the board.",
+            parent=self,
+        )
+
+    def _on_already(self) -> None:
+        cfg = load_config()
+        cfg["firmware_prompted"] = True
+        save_config(cfg)
+        self.close()
+
+    def close(self) -> None:
+        if self._busy:
+            return
+        self._dialog_closed = True
+        try:
+            self.grab_release()
+        except tk.TclError:
+            pass
+        if self.on_close is not None:
+            self.on_close()
+        self.destroy()
+
+
 class SettingsApp:
-    def __init__(self, root: tk.Tk, start_monitor_on_open: bool = True):
+    def __init__(
+        self,
+        root: tk.Tk,
+        start_monitor_on_open: bool = True,
+        show_first_run: bool = True,
+    ):
         self.root = root
         self.start_monitor_on_open = start_monitor_on_open
+        self.show_first_run = show_first_run
         self.cfg = load_config()
+        self.firmware_dialog = None
 
         self.port_var = tk.StringVar()
         self.interval_var = tk.StringVar()
@@ -211,6 +472,8 @@ class SettingsApp:
 
         if self.start_monitor_on_open and self.cfg["start_monitor_on_launch"]:
             self.root.after(400, self._auto_start_monitor)
+        if self.show_first_run and not self.cfg.get("firmware_prompted"):
+            self.root.after(700, self._first_run_setup)
 
     def _build_ui(self) -> None:
         self.root.title("PC Monitor — settings")
@@ -309,6 +572,12 @@ class SettingsApp:
         )
         self.theme_cb.place(x=38, y=508)
 
+        self.firmware_btn = tk.Button(
+            self.root, text="Install firmware...",
+            command=self.open_firmware_dialog, **button_style
+        )
+        self.firmware_btn.place(x=405, y=500)
+
         self.save_btn = tk.Button(
             self.root, text="Save", command=self.on_save, **button_style
         )
@@ -350,6 +619,31 @@ class SettingsApp:
         self.autostart_var.set(is_autostart_installed())
         self.theme_var.set(self.cfg.get("newyear_theme", True))
         self._apply_theme()
+
+    # --- First-run firmware setup ---
+
+    def _first_run_setup(self) -> None:
+        if self.cfg.get("firmware_prompted"):
+            return
+        self.cfg["firmware_prompted"] = True
+        save_config(self.cfg)
+        self.open_firmware_dialog()
+
+    def open_firmware_dialog(self) -> None:
+        if self.firmware_dialog is not None:
+            try:
+                self.firmware_dialog.lift()
+                self.firmware_dialog.focus_force()
+            except tk.TclError:
+                self.firmware_dialog = None
+            else:
+                return
+        self.firmware_dialog = FirmwareDialog(
+            self.root, on_close=self._firmware_dialog_closed
+        )
+
+    def _firmware_dialog_closed(self) -> None:
+        self.firmware_dialog = None
 
     # --- Snow on full background ---
 
@@ -815,8 +1109,13 @@ class ViewDialog(tk.Toplevel):
 
 def main() -> int:
     show_start = "--no-start" not in sys.argv
+    show_setup = "--no-setup" not in sys.argv
     root = tk.Tk()
-    SettingsApp(root, start_monitor_on_open=show_start)
+    SettingsApp(
+        root,
+        start_monitor_on_open=show_start,
+        show_first_run=show_setup,
+    )
     root.mainloop()
     return 0
 

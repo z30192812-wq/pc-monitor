@@ -9,6 +9,12 @@ includes an alternative Wi-Fi variant based on Arduino.
 
 ## Quick start: download and upload
 
+On the **first launch** the settings window offers to install the firmware on
+the board. Connect the ESP32 by USB, choose its COM port and click **Install**.
+The same dialog can be reopened later with the **Install firmware...** button.
+
+The manual steps below do the same thing:
+
 1. Download the repository:
    - on GitHub click **Code → Download ZIP**;
    - or clone it: `git clone https://github.com/z30192812-wq/pc-monitor.git`.
@@ -59,12 +65,32 @@ For another ESP board, the same firmware files are used; set the OLED pins and
 size in `display.json` if the defaults do not match. On the board, `main.py` is
 the only file that needs to start automatically at boot.
 
+## First-run firmware installer
+
+The first time `settings_gui.py` starts, it opens **Install firmware**:
+
+- it lists the available COM ports and preselects an ESP32 port;
+- **Install** stops the monitor, uploads all firmware files, and restarts the
+  board;
+- the optional **Flash MicroPython first** checkbox erases the board flash and
+  writes the bundled ESP32-S3 MicroPython image, then uploads the files;
+- **I already have it** marks the setup as done;
+- **Later** closes the dialog; the **Install firmware...** button in the main
+  window remains available for later.
+
+The setup state is stored as `firmware_prompted` in `config.json`, so the
+automatic prompt is shown only once. The installer needs `mpremote` (and
+`esptool` for the flash option); both are listed in `requirements.txt`. Flashing
+MicroPython erases all board data, including a previously configured
+`wifi.json`.
+
 ## Files
 
 - `stats.py` — collects PC statistics.
 - `monitor_usb.py` — sends statistics to ESP boards over USB and/or Wi-Fi/UDP.
 - `udp_bridge.py` — LAN broadcast/discovery helper for the Wi-Fi mode.
 - `settings_gui.py` — settings window with monitor start/stop controls.
+- `firmware_installer.py` — first-run firmware upload/flash helpers.
 - `settings.bat` — quick launch for the settings window.
 - `config.py`, `config.json` — monitor and window settings.
 - `display_control.py` — wakes and keeps the PC display awake.
@@ -319,6 +345,8 @@ In the window you can configure:
 - start the monitor when the settings window opens;
 - start the monitor with Windows;
 - snow across the whole window background;
+- the **Install firmware...** button — upload the MicroPython files again, with
+  an optional ESP32-S3 MicroPython flash;
 - the **View...** button — what to show on the OLED and a separate CPU interval.
 
 Settings are saved in `config.json`; the monitor reads them on startup. If it is
