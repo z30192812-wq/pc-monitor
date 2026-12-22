@@ -1,4 +1,4 @@
-# PC Monitor on ESP32-S3 + OLED 128×64
+# PC Monitor on ESP32 + OLED
 
 The display shows CPU load, RAM, GPU, and CPU/GPU temperatures. By default,
 data is sent from the PC to the ESP32 twice per second.
@@ -6,6 +6,54 @@ data is sent from the PC to the ESP32 twice per second.
 The board is currently flashed with **MicroPython** and works over a USB cable:
 Wi-Fi, a router, and the PC's IP address are not needed. The project also
 includes an alternative Wi-Fi variant based on Arduino.
+
+## Quick start: download and upload
+
+1. Download the repository:
+   - on GitHub click **Code → Download ZIP**;
+   - or clone it: `git clone https://github.com/z30192812-wq/pc-monitor.git`.
+2. On the PC, install the requirements:
+
+   ```powershell
+   cd pc-monitor
+   python -m pip install -r requirements.txt
+   python -m pip install mpremote esptool
+   ```
+
+3. Flash MicroPython **only if the board does not have it**. The bundled image
+   is for ESP32-S3:
+
+   ```powershell
+   python -m esptool --chip esp32s3 --port COM4 erase_flash
+   python -m esptool --chip esp32s3 --port COM4 write_flash 0x0 esp32-micropython\ESP32_GENERIC_S3-20260824-v1.29.0.bin
+   ```
+
+   For another ESP board, download its MicroPython build and use the matching
+   `--chip` value.
+
+4. Stop the monitor, then upload the firmware files (replace `COM4` with your
+   board's port):
+
+   ```powershell
+   python -m mpremote connect COM4 fs cp esp32-micropython\ssd1306.py :ssd1306.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\sh1106.py :sh1106.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\sh1107.py :sh1107.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\display.json :display.json
+   python -m mpremote connect COM4 fs cp esp32-micropython\main.py :main.py
+   python -m mpremote connect COM4 reset
+   ```
+
+5. Start the monitor:
+
+   ```powershell
+   python monitor_usb.py
+   ```
+
+   Or run `settings.bat` for the settings window.
+
+For another ESP board, the same firmware files are used; set the OLED pins and
+size in `display.json` if the defaults do not match. On the board, `main.py` is
+the only file that needs to start automatically at boot.
 
 ## Files
 
@@ -101,6 +149,10 @@ USB/UART serial connection:
 - ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2;
 - ESP8266 is experimental (no watchdog by default; use a USB-UART adapter and
   the pin defaults above).
+
+Newer or rarer variants (ESP32-C2, C5, H4, P4) may not have a stable MicroPython
+build yet and are not tested. If your board runs MicroPython, set `sda` and
+`scl` explicitly in `display.json`; the rest of the firmware is board-independent.
 
 The firmware uses hardware I2C first, then falls back to `SoftI2C`; the
 watchdog and USB polling are also guarded for boards that lack those APIs.
