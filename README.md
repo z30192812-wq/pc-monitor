@@ -93,6 +93,7 @@ board. If `sda` or `scl` is `null`, it uses the board defaults below:
 | ESP32-S3 | 10 | 11 |
 | ESP32-S2 | 8 | 9 |
 | ESP32-C3 / C6 / H2 | 8 | 9 |
+| ESP32-C2 / C5 / H4 / P4 | 8 | 9 |
 | ESP32 (classic) | 21 | 22 |
 | ESP8266 | 4 | 5 |
 
@@ -147,16 +148,18 @@ The same MicroPython firmware is intended for boards with an I2C OLED and a
 USB/UART serial connection:
 
 - ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2;
+- ESP32-C2, ESP32-C5, ESP32-H4, ESP32-P4 — experimental profiles using
+  GPIO 8/9 for I2C; set `sda`/`scl` explicitly if your board differs;
 - ESP8266 is experimental (no watchdog by default; use a USB-UART adapter and
   the pin defaults above).
-
-Newer or rarer variants (ESP32-C2, C5, H4, P4) may not have a stable MicroPython
-build yet and are not tested. If your board runs MicroPython, set `sda` and
-`scl` explicitly in `display.json`; the rest of the firmware is board-independent.
 
 The firmware uses hardware I2C first, then falls back to `SoftI2C`; the
 watchdog and USB polling are also guarded for boards that lack those APIs.
 The PC sender does not care which board model is connected.
+
+Newer chips may require a custom MicroPython build if no official port exists
+yet. The firmware itself is board-independent: only the I2C pins, display
+driver, and display size in `display.json` differ.
 
 ## Running (USB, current variant)
 

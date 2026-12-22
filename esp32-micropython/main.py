@@ -67,6 +67,14 @@ def _board_pins():
         return 8, 9
     if "esp32h2" in name or "esp32-h2" in name:
         return 8, 9
+    if "esp32c2" in name or "esp32-c2" in name:
+        return 8, 9
+    if "esp32c5" in name or "esp32-c5" in name:
+        return 8, 9
+    if "esp32h4" in name or "esp32-h4" in name:
+        return 8, 9
+    if "esp32p4" in name or "esp32-p4" in name:
+        return 8, 9
     return 21, 22
 
 
