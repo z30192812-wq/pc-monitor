@@ -31,10 +31,11 @@ except ImportError:
     import select as uselect
 
 try:
-    from machine import I2C, Pin, SoftI2C
+    from machine import I2C, Pin, SoftI2C, SPI
 except ImportError:
     from machine import I2C, Pin
     SoftI2C = getattr(machine, "SoftI2C", None)
+    SPI = getattr(machine, "SPI", None)
 
 import ssd1306
 
@@ -47,6 +48,15 @@ DISPLAY_DEFAULTS = {
     "scl": None,
     "addr": 0x3C,
     "rotate": False,
+    # SPI color displays (e.g. ST7789):
+    "sck": None,
+    "mosi": None,
+    "cs": None,
+    "dc": None,
+    "rst": None,
+    "bl": None,
+    "spi_id": 1,
+    "baud": 40000000,
 }
 
 
@@ -95,8 +105,14 @@ def _load_display_config():
                 cfg[key] = int(raw[key])
             except Exception:
                 pass
-    for key in ("sda", "scl"):
+    for key in ("sda", "scl", "sck", "mosi", "cs", "dc", "rst", "bl"):
         if key in raw and raw[key] is not None:
+            try:
+                cfg[key] = int(raw[key])
+            except Exception:
+                pass
+    for key in ("spi_id", "baud"):
+        if key in raw:
             try:
                 cfg[key] = int(raw[key])
             except Exception:
@@ -188,12 +204,45 @@ def _start_wifi(cfg):
         return None
 
 
+def _pin_out(value):
+    if value is None:
+        return None
+    return Pin(value, Pin.OUT)
+
+
+def _init_st7789(cfg):
+    if SPI is None:
+        raise RuntimeError("SPI is not available")
+    if cfg.get("sck") is None or cfg.get("mosi") is None or cfg.get("dc") is None:
+        raise RuntimeError("ST7789 needs sck, mosi and dc in display.json")
+    import st7789
+
+    spi = SPI(
+        cfg.get("spi_id", 1),
+        baudrate=cfg.get("baud", 40000000),
+        sck=Pin(cfg["sck"]),
+        mosi=Pin(cfg["mosi"]),
+    )
+    return st7789.ST7789(
+        spi,
+        cfg["width"],
+        cfg["height"],
+        reset=_pin_out(cfg.get("rst")),
+        dc=_pin_out(cfg["dc"]),
+        cs=_pin_out(cfg.get("cs")),
+        backlight=_pin_out(cfg.get("bl")),
+        rotation=0,
+    )
+
+
 def _init_display(cfg):
-    i2c = _make_i2c(cfg["sda"], cfg["scl"])
     width = cfg["width"]
     height = cfg["height"]
     addr = cfg["addr"]
     driver = cfg["driver"]
+    if driver == "st7789":
+        return _init_st7789(cfg)
+    i2c = _make_i2c(cfg["sda"], cfg["scl"])
     if driver == "sh1106":
         import sh1106
         cls = sh1106.SH1106_I2C
@@ -221,23 +270,76 @@ DISPLAY = _load_display_config()
 SCREEN_W = DISPLAY["width"]
 SCREEN_H = DISPLAY["height"]
 TEXT_COLS = SCREEN_W // 8
-FULL_ANIMATIONS = SCREEN_W == 128 and SCREEN_H == 64
+FULL_ANIMATIONS = (
+    SCREEN_W == 128
+    and SCREEN_H == 64
+    and DISPLAY["driver"] not in ("st7789",)
+)
+COLOR_DISPLAY = DISPLAY["driver"] in ("st7789",)
+if COLOR_DISPLAY:
+    C_BG = 0x0000
+    C_FG = 0xFFFF
+    C_WARN = 0xFFE0       # yellow
+    C_CRIT = 0xF800       # red
+    C_GRID = 0x4208       # dark grey
+else:
+    C_BG = 0
+    C_FG = 1
+    C_WARN = 1
+    C_CRIT = 1
+    C_GRID = 1
+WARN_LEVEL = 80
+CRIT_LEVEL = 90
+
 oled = _init_display(DISPLAY)
 try:
-    if DISPLAY["rotate"]:
+    if DISPLAY["rotate"] and not COLOR_DISPLAY:
         oled.rotate(1)
 except Exception:
     pass
-print(
-    "OLED %s %dx%d SDA%d SCL%d"
-    % (
-        DISPLAY["driver"],
-        SCREEN_W,
-        SCREEN_H,
-        DISPLAY["sda"],
-        DISPLAY["scl"],
+if COLOR_DISPLAY:
+    print(
+        "DISPLAY %s %dx%d SPI sck=%s mosi=%s dc=%s"
+        % (
+            DISPLAY["driver"],
+            SCREEN_W,
+            SCREEN_H,
+            DISPLAY["sck"],
+            DISPLAY["mosi"],
+            DISPLAY["dc"],
+        )
     )
-)
+else:
+    print(
+        "OLED %s %dx%d SDA%d SCL%d"
+        % (
+            DISPLAY["driver"],
+            SCREEN_W,
+            SCREEN_H,
+            DISPLAY["sda"],
+            DISPLAY["scl"],
+        )
+    )
+
+def screen_off():
+    try:
+        if hasattr(oled, "poweroff"):
+            oled.poweroff()
+        else:
+            oled.sleep_mode(True)
+    except Exception:
+        pass
+
+
+def screen_on():
+    try:
+        if hasattr(oled, "poweron"):
+            oled.poweron()
+        else:
+            oled.sleep_mode(False)
+    except Exception:
+        pass
+
 
 # Two history graphs: 60 samples each. The window length depends on
 # the selected CPU and other update intervals.
@@ -284,26 +386,30 @@ def show_message(line1, line2=""):
             line2 = line2[:max_cols]
     line1_y = max(0, SCREEN_H // 2 - 10)
     line2_y = min(SCREEN_H - 8, line1_y + 16) if line2 else 0
-    oled.fill(0)
+    oled.fill(C_BG)
     oled.text(
         line1,
         max(0, (SCREEN_W - len(line1) * 8) // 2),
         line1_y,
+        C_FG,
     )
     if line2:
         oled.text(
             line2,
             max(0, (SCREEN_W - len(line2) * 8) // 2),
             line2_y,
+            C_FG,
         )
     oled.show()
 
 
-def draw_graph(history, top, height):
+def draw_graph(history, top, height, color=None):
     """Full-width graph. top is the top edge, height is the inner height."""
     if height < 1 or GRAPH_W < 2:
         return
-    oled.rect(0, top, SCREEN_W, height + 2, 1)
+    if color is None:
+        color = C_FG
+    oled.rect(0, top, SCREEN_W, height + 2, color)
     inner_y = top + 1
     count = len(history)
     span = GRAPH_W - 1
@@ -323,13 +429,25 @@ def draw_graph(history, top, height):
             value = history[index] + (history[index + 1] - history[index]) * frac
         bar = int(value * height / 100)
         if bar > 0:
-            oled.fill_rect(x, inner_y + height - bar, 1, bar, 1)
+            oled.fill_rect(x, inner_y + height - bar, 1, bar, color)
 
-    # 25/50/75% grid; XOR keeps it visible on both filled and empty background.
+    # 25/50/75% grid; on color screens use a dark grid, on mono XOR keeps it
+    # visible on both filled and empty background.
     for percent in (25, 50, 75):
         y = inner_y + height - (height * percent // 100)
         for x in range(GRAPH_X, GRAPH_X + GRAPH_W, 8):
-            oled.pixel(x, y, oled.pixel(x, y) ^ 1)
+            if COLOR_DISPLAY:
+                oled.pixel(x, y, C_GRID)
+            else:
+                oled.pixel(x, y, oled.pixel(x, y) ^ 1)
+
+
+def _value_color(value):
+    if value >= CRIT_LEVEL:
+        return C_CRIT
+    if value >= WARN_LEVEL:
+        return C_WARN
+    return C_FG
 
 
 def _fit(text):
@@ -474,11 +592,12 @@ CUBE_EDGES = (
 
 def draw_cube(now):
     """Rotating wireframe 3D cube for PC sleep mode."""
-    oled.fill(0)
+    oled.fill(C_BG)
     oled.text(
         "PC SLEEP",
         max(0, (SCREEN_W - 8 * 8) // 2),
         0,
+        C_FG,
     )
 
     t = now / 1000.0
@@ -512,7 +631,7 @@ def draw_cube(now):
     for a, b in CUBE_EDGES:
         ax0, ay0 = points[a]
         bx0, by0 = points[b]
-        oled.line(ax0, ay0, bx0, by0, 1)
+        oled.line(ax0, ay0, bx0, by0, C_FG)
     oled.show()
 
 
@@ -684,40 +803,43 @@ def draw_stats(data, now):
             del ram_history[0]
             last_full_update = now
 
-    oled.fill(0)
+    oled.fill(C_BG)
+    gpu_level = max(cur_gpu, cur_gput if cur_gput > 0 else 0)
     items = []
     if show_cpu or show_freq:
-        items.append(("text", _cpu_text()))
+        items.append(("text", _cpu_text(), _value_color(cur_cpu)))
     if show_cpu_graph:
-        items.append(("graph", cpu_history))
+        items.append(("graph", cpu_history, _value_color(cur_cpu)))
     if show_temp:
-        items.append(("text", _temp_text()))
+        items.append(("text", _temp_text(), _value_color(cur_cput)))
     if show_ram:
-        items.append(("text", _ram_text()))
+        items.append(("text", _ram_text(), _value_color(cur_ram)))
     if show_ram_graph:
-        items.append(("graph", ram_history))
+        items.append(("graph", ram_history, _value_color(cur_ram)))
     if show_gpu:
-        items.append(("text", _gpu_text()))
+        items.append(("text", _gpu_text(), _value_color(gpu_level)))
     if show_net:
-        items.append(("text", _net_text()))
+        items.append(
+            ("text", _net_text(), _value_color(cur_net_ms if cur_net_ok else 0))
+        )
 
-    text_count = sum(1 for kind, _ in items if kind == "text")
-    graph_count = sum(1 for kind, _ in items if kind == "graph")
+    text_count = sum(1 for kind, _, _ in items if kind == "text")
+    graph_count = sum(1 for kind, _, _ in items if kind == "graph")
     plan = []
 
     if SCREEN_H < 64:
         # Small screens: text rows first; graphs only when no text is shown.
         if text_count:
             remaining = SCREEN_H // 8
-            for kind, value in items:
+            for kind, value, color in items:
                 if kind == "text" and remaining > 0:
-                    plan.append(("text", value, 8))
+                    plan.append(("text", value, color, 8))
                     remaining -= 1
         elif graph_count:
             outer = SCREEN_H // graph_count
-            for kind, value in items:
+            for kind, value, color in items:
                 if kind == "graph":
-                    plan.append(("graph", value, max(1, outer - 2)))
+                    plan.append(("graph", value, color, max(1, outer - 2)))
     else:
         graph_outer = []
         available = SCREEN_H - text_count * 8
@@ -728,21 +850,21 @@ def draw_stats(data, now):
                 base + (1 if i < rem else 0) for i in range(graph_count)
             ]
         gi = 0
-        for kind, value in items:
+        for kind, value, color in items:
             if kind == "text":
-                plan.append(("text", value, 8))
+                plan.append(("text", value, color, 8))
             elif gi < len(graph_outer):
                 outer = graph_outer[gi]
-                plan.append(("graph", value, outer - 2))
+                plan.append(("graph", value, color, outer - 2))
                 gi += 1
 
     y = 0
-    for kind, value, height in plan:
+    for kind, value, color, height in plan:
         if kind == "text":
-            oled.text(value, 0, y)
+            oled.text(value, 0, y, color)
             y += 8
         else:
-            draw_graph(value, y, height)
+            draw_graph(value, y, height, color)
             y += height + 2
 
     if not plan:
@@ -848,7 +970,7 @@ try:
                 continue
             if isinstance(data, dict) and data.get("cmd") == "display_off":
                 if not display_off:
-                    oled.poweroff()
+                    screen_off()
                     display_off = True
                     print("DISPLAY OFF")
                 sleeping = True
@@ -867,7 +989,7 @@ try:
                     pass
 
             if display_off:
-                oled.poweron()
+                screen_on()
                 display_off = False
                 print("DISPLAY ON")
 
@@ -896,7 +1018,7 @@ try:
                 and idle_ms >= display_sleep_after_ms
             ):
                 if not display_off:
-                    oled.poweroff()
+                    screen_off()
                     display_off = True
                     print("DISPLAY OFF")
             elif not display_off:

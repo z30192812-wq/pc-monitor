@@ -38,6 +38,7 @@ includes an alternative Wi-Fi variant based on Arduino.
    python -m mpremote connect COM4 fs cp esp32-micropython\ssd1306.py :ssd1306.py
    python -m mpremote connect COM4 fs cp esp32-micropython\sh1106.py :sh1106.py
    python -m mpremote connect COM4 fs cp esp32-micropython\sh1107.py :sh1107.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\st7789.py :st7789.py
    python -m mpremote connect COM4 fs cp esp32-micropython\display.json :display.json
    python -m mpremote connect COM4 fs cp esp32-micropython\main.py :main.py
    python -m mpremote connect COM4 reset
@@ -70,7 +71,8 @@ the only file that needs to start automatically at boot.
   - `ssd1306.py` — SSD1306/SSD1309 driver;
   - `sh1106.py` — SH1106 driver;
   - `sh1107.py` — SH1107 driver (128×128 / 128×64, based on Peter Lumb's MIT-licensed driver);
-  - `display.json` — OLED driver, size, address, rotation, and I2C pins;
+  - `st7789.py` — ST7789 color TFT driver (SPI, RGB565);
+  - `display.json` — display driver, size, address, rotation, and pins;
   - `wifi.json.example` — Wi-Fi credentials template for the network mode;
   - `ESP32_GENERIC_S3-20260824-v1.29.0.bin` — MicroPython 1.29.0 image for
     ESP32-S3 (other boards need their own MicroPython build).
@@ -120,6 +122,28 @@ Example `display.json` for a 1.3" SH1106 display:
 `addr` is decimal (`60` = `0x3C`, `61` = `0x3D`). The firmware also tries the
 other address if initialization fails.
 
+Example `display.json` for an ST7789 240×240 color TFT (SPI pins are examples;
+match them to your wiring):
+
+```json
+{
+  "driver": "st7789",
+  "width": 240,
+  "height": 240,
+  "sck": 12,
+  "mosi": 11,
+  "cs": 10,
+  "dc": 9,
+  "rst": 8,
+  "bl": 7,
+  "spi_id": 1,
+  "baud": 40000000
+}
+```
+
+ST7789 wiring: VCC 3.3V, GND, SCK, MOSI, CS, DC, RST, and optionally BL
+(backlight). Use the same pin names in `display.json`.
+
 ## Hardware support
 
 ### OLED controllers and sizes
@@ -128,7 +152,11 @@ The MicroPython firmware includes drivers for:
 
 - **SSD1306** (and **SSD1309**, which uses the `ssd1306` driver);
 - **SH1106**;
-- **SH1107** (128×128 and 128×64).
+- **SH1107** (128×128 and 128×64);
+- **ST7789** color TFT (240×240, 240×320, 135×240, 128×128) over SPI.
+
+On color displays, values turn **yellow from 80** and **red from 90** (for CPU,
+temperature, RAM, GPU, and ping). The same thresholds color the graphs.
 
 The layout adapts to the configured `width` and `height`:
 
@@ -140,7 +168,9 @@ The layout adapts to the configured `width` and `height`:
 The **minimum supported resolution is 64×32** (compact text only; graphs appear
 when all text items are hidden). The full interface requires at least 128×64.
 Only **SSD1306 128×64 on ESP32-S3** has been physically tested. SH1106, SH1107,
-and the other sizes are implemented but should be verified on your display.
+ST7789, and the other sizes are implemented but should be verified on your
+display. The ST7789 driver was imported and instantiated on the board, but no
+physical ST7789 panel was available.
 SSD1327 and other controllers are not included in the MicroPython drivers; the
 Arduino/U8g2 variant can use the matching U8g2 constructor.
 
