@@ -514,7 +514,7 @@ def start_frequency_reader() -> None:
 
 # --- GPU ---
 
-def gpu_from_gputil() -> tuple[int, int] | None:
+def gpu_from_gputil() -> tuple[int, int, int, int] | None:
     if GPUtil is None:
         return None
     try:
@@ -533,10 +533,15 @@ def gpu_from_gputil() -> tuple[int, int] | None:
         temp = int(round(float(gpu.temperature)))
     except Exception:
         temp = 0
-    return clamp(load), clamp(temp, 0, 150)
+    try:
+        used = max(0, int(round(float(gpu.memoryUsed))))
+        total = max(0, int(round(float(gpu.memoryTotal))))
+    except Exception:
+        used, total = 0, 0
+    return clamp(load), clamp(temp, 0, 150), used, total
 
 
-def gpu_from_nvidia_smi() -> tuple[int, int] | None:
+def gpu_from_nvidia_smi() -> tuple[int, int, int, int] | None:
     exe = shutil.which("nvidia-smi")
     if not exe:
         return None
@@ -544,7 +549,7 @@ def gpu_from_nvidia_smi() -> tuple[int, int] | None:
         result = subprocess.run(
             [
                 exe,
-                "--query-gpu=utilization.gpu,temperature.gpu",
+                "--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total",
                 "--format=csv,noheader,nounits",
             ],
             capture_output=True,
@@ -559,18 +564,25 @@ def gpu_from_nvidia_smi() -> tuple[int, int] | None:
 
     try:
         first = result.stdout.strip().splitlines()[0]
-        load_str, temp_str = (part.strip() for part in first.split(",", 1))
+        load_str, temp_str, used_str, total_str = (
+            part.strip() for part in first.split(",", 3)
+        )
         load = clamp(int(float(load_str)))
         temp = clamp(int(float(temp_str)), 0, 150)
-        return load, temp
+        used = max(0, int(float(used_str)))
+        total = max(0, int(float(total_str)))
+        return load, temp, used, total
     except Exception:
         return None
 
 
-def gpu_stats() -> tuple[int, int]:
+def gpu_stats() -> tuple[int, int, int, int]:
     stats = gpu_from_gputil()
     if stats is None:
         stats = gpu_from_nvidia_smi()
+    if stats is None:
+        return 0, 0, 0, 0
+    return stats
     return stats if stats is not None else (0, 0)
 
 
@@ -642,10 +654,169 @@ def cpu_frequency() -> int:
         return 0
 
 
+_net_speed_prev = None
+
+
+def _network_speed(net) -> tuple[int, int]:
+    """Return (upload, download) in KiB/s since the previous call."""
+    global _net_speed_prev
+    now = time.monotonic()
+    prev = _net_speed_prev
+    _net_speed_prev = (now, net.bytes_sent, net.bytes_recv)
+    if prev is None:
+        return 0, 0
+    prev_time, prev_sent, prev_recv = prev
+    elapsed = now - prev_time
+    if elapsed <= 0:
+        return 0, 0
+    up = max(0, int((net.bytes_sent - prev_sent) / elapsed / 1024))
+    down = max(0, int((net.bytes_recv - prev_recv) / elapsed / 1024))
+    return up, down
+
+
+def _disk_percent() -> int:
+    try:
+        path = "C:\\" if os.name == "nt" else "/"
+        return int(round(psutil.disk_usage(path).percent))
+    except Exception:
+        return 0
+
+
+def _fan_speed() -> int:
+    """Maximum fan speed in RPM from SpeedFan (or psutil where supported)."""
+    if os.name == "nt":
+        try:
+            values = _read_speedfan_fans()
+            if values:
+                return int(round(max(values)))
+        except Exception:
+            pass
+    fans = getattr(psutil, "sensors_fans", None)
+    if fans is not None:
+        try:
+            found = []
+            for entries in fans().values():
+                for entry in entries:
+                    current = getattr(entry, "current", 0)
+                    if current:
+                        found.append(current)
+            if found:
+                return int(round(max(found)))
+        except Exception:
+            pass
+    return 0
+
+
+def _read_speedfan_fans() -> list[float] | None:
+    global _speedfan_api
+    if os.name != "nt":
+        return None
+    if _speedfan_api is None:
+        # Reuse the mapping setup performed by the temperature reader.
+        _read_speedfan_temps()
+    if _speedfan_api is None:
+        return None
+    ctypes_mod, open_mapping, map_view, unmap_view, close_handle = _speedfan_api
+    handle = open_mapping(0x0004, False, "SFSharedMemory_ALM")
+    if not handle:
+        return None
+    try:
+        view = map_view(handle, 0x0004, 0, 0, 0)
+        if not view:
+            return None
+        try:
+            raw = ctypes_mod.string_at(view, 1024)
+            (
+                _version,
+                _flags,
+                _memsize,
+                _sm_handle,
+                num_temps,
+                num_fans,
+                _num_volts,
+            ) = struct.unpack_from("<HHIIHHH", raw, 0)
+            if num_temps > 32 or num_fans > 32:
+                return None
+            if num_fans == 0:
+                return []
+            offset = 18 + num_temps * 4
+            values = struct.unpack_from(f"<{num_fans}i", raw, offset)
+            return [value for value in values if value > 0]
+        finally:
+            unmap_view(view)
+    finally:
+        close_handle(handle)
+
+
+def _rtss_fps() -> int:
+    """Read the current FPS from RivaTuner Statistics Server, if running."""
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        open_mapping = kernel32.OpenFileMappingW
+        open_mapping.argtypes = [wt.DWORD, wt.BOOL, wt.LPCWSTR]
+        open_mapping.restype = wt.HANDLE
+        map_view = kernel32.MapViewOfFile
+        map_view.argtypes = [
+            wt.HANDLE,
+            wt.DWORD,
+            wt.DWORD,
+            wt.DWORD,
+            ctypes.c_size_t,
+        ]
+        map_view.restype = ctypes.c_void_p
+        unmap_view = kernel32.UnmapViewOfFile
+        unmap_view.argtypes = [ctypes.c_void_p]
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [wt.HANDLE]
+
+        handle = open_mapping(0x0004, False, "RTSSSharedMemoryV2")
+        if not handle:
+            return 0
+        try:
+            view = map_view(handle, 0x0004, 0, 0, 0)
+            if not view:
+                return 0
+            try:
+                raw = ctypes.string_at(view, 65536)
+                if len(raw) < 36:
+                    return 0
+                signature, _version, entry_size, arr_offset, arr_size = (
+                    struct.unpack_from("<IIIII", raw, 0)
+                )
+                if signature != 0x52545353 or entry_size < 284:
+                    return 0
+                count = arr_size // entry_size
+                best = 0
+                for index in range(min(count, 64)):
+                    offset = arr_offset + index * entry_size
+                    if offset + 284 > len(raw):
+                        break
+                    _pid, _name, _flags, time0, time1, frames, _frame_time = (
+                        struct.unpack_from("<I260sIIIII", raw, offset)
+                    )
+                    if time1 > time0 and frames:
+                        fps = int(round(1000.0 * frames / (time1 - time0)))
+                        if fps > best:
+                            best = fps
+                return best
+            finally:
+                unmap_view(view)
+        finally:
+            close_handle(handle)
+    except Exception:
+        return 0
+
+
 def collect_stats() -> dict[str, int]:
-    gpu_load, gpu_temp = gpu_stats()
+    gpu_load, gpu_temp, vram_used, vram_total = gpu_stats()
     net = psutil.net_io_counters()
     vm = psutil.virtual_memory()
+    net_up, net_down = _network_speed(net)
     with _net_lock:
         net_ok, net_ms = _net_ok, _net_ms
     return {
@@ -655,11 +826,18 @@ def collect_stats() -> dict[str, int]:
         "ram_total_mb": vm.total // (1024 * 1024),
         "gpu": gpu_load,
         "gput": gpu_temp,
+        "vram_used_mb": vram_used,
+        "vram_total_mb": vram_total,
         "cput": cpu_temperature(),
         "freq": cpu_frequency(),
         "net_ok": net_ok,
         "net_ms": net_ms,
+        "net_up": net_up,
+        "net_down": net_down,
         "net_sent": net.bytes_sent // 1024,
         "net_recv": net.bytes_recv // 1024,
+        "disk": _disk_percent(),
+        "fan": _fan_speed(),
+        "fps": _rtss_fps(),
         "uptime": int(time.time() - psutil.boot_time()),
     }

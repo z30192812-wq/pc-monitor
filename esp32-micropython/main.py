@@ -309,6 +309,7 @@ FULL_ANIMATIONS = (
     and SCREEN_H == 64
     and DISPLAY["driver"] not in ("st7789", "ili9341", "st7735", "ssd1351")
 )
+LARGE_SCREEN = SCREEN_H >= 96
 COLOR_DISPLAY = DISPLAY["driver"] in ("st7789", "ili9341", "st7735", "ssd1351")
 if COLOR_DISPLAY:
     C_BG = 0x0000
@@ -399,6 +400,13 @@ cur_gpu = 0
 cur_gput = 0
 cur_net_ok = 0
 cur_net_ms = 0
+cur_vram_used_mb = 0
+cur_vram_total_mb = 0
+cur_net_up = 0
+cur_net_down = 0
+cur_disk = 0
+cur_fan = 0
+cur_fps = 0
 show_cpu = True
 show_freq = True
 show_cpu_graph = True
@@ -407,6 +415,11 @@ show_ram = True
 show_ram_graph = True
 show_gpu = True
 show_net = True
+show_vram = True
+show_net_speed = True
+show_disk = True
+show_fans = True
+show_fps = True
 
 
 def show_message(line1, line2=""):
@@ -600,6 +613,50 @@ def _net_text():
     return _fit("NO NET")
 
 
+def _vram_text():
+    if cur_vram_total_mb > 0:
+        used_tenths = (cur_vram_used_mb * 10) // 1024
+        total_tenths = (cur_vram_total_mb * 10) // 1024
+        full = "VRAM %d.%d/%d.%dG" % (
+            used_tenths // 10,
+            used_tenths % 10,
+            total_tenths // 10,
+            total_tenths % 10,
+        )
+        if len(full) <= TEXT_COLS:
+            return full
+        short = "V%d/%dM" % (cur_vram_used_mb, cur_vram_total_mb)
+        if len(short) <= TEXT_COLS:
+            return short
+    return _fit("VRAM N/A")
+
+
+def _net_speed_text():
+    full = "NET D%d U%dK" % (cur_net_down, cur_net_up)
+    if len(full) <= TEXT_COLS:
+        return full
+    short = "D%d/U%dK" % (cur_net_down, cur_net_up)
+    if len(short) <= TEXT_COLS:
+        return short
+    return _fit("NET %d/%dK" % (cur_net_down, cur_net_up))
+
+
+def _disk_text():
+    return _fit("DISK %d%%" % cur_disk)
+
+
+def _fan_text():
+    if cur_fan > 0:
+        return _fit("FAN %dRPM" % cur_fan)
+    return _fit("FAN N/A")
+
+
+def _fps_text():
+    if cur_fps > 0:
+        return _fit("FPS %d" % cur_fps)
+    return _fit("FPS N/A")
+
+
 # PC sleep mode: if no data arrives for longer than SLEEP_DELAY_MS, show
 # the 3D cube and the "person shoots a bomb" scene in turn.
 SLEEP_DELAY_MS = 3000
@@ -774,8 +831,11 @@ def draw_stats(data, now):
     global cur_cpu, cur_freq, cur_cput, cur_ram
     global cur_ram_used_mb, cur_ram_total_mb, cur_gpu, cur_gput
     global cur_net_ok, cur_net_ms
+    global cur_vram_used_mb, cur_vram_total_mb, cur_net_up, cur_net_down
+    global cur_disk, cur_fan, cur_fps
     global show_cpu, show_freq, show_cpu_graph, show_temp
     global show_ram, show_ram_graph, show_gpu, show_net
+    global show_vram, show_net_speed, show_disk, show_fans, show_fps
     global cpu_history, ram_history
 
     # View settings and update intervals arrive in every packet.
@@ -799,6 +859,11 @@ def draw_stats(data, now):
     show_ram_graph = bool(int(data.get("show_ram_graph", 1)))
     show_gpu = bool(int(data.get("show_gpu", 1)))
     show_net = bool(int(data.get("show_net", 1)))
+    show_vram = bool(int(data.get("show_vram", 1)))
+    show_net_speed = bool(int(data.get("show_net_speed", 1)))
+    show_disk = bool(int(data.get("show_disk", 1)))
+    show_fans = bool(int(data.get("show_fans", 1)))
+    show_fps = bool(int(data.get("show_fps", 1)))
 
     if not stats_initialized:
         cur_cpu = max(0, min(100, int(data.get("cpu", 0))))
@@ -811,6 +876,13 @@ def draw_stats(data, now):
         cur_gput = int(data.get("gput", 0))
         cur_net_ok = int(data.get("net_ok", 0))
         cur_net_ms = int(data.get("net_ms", 0))
+        cur_vram_used_mb = int(data.get("vram_used_mb", 0))
+        cur_vram_total_mb = int(data.get("vram_total_mb", 0))
+        cur_net_up = int(data.get("net_up", 0))
+        cur_net_down = int(data.get("net_down", 0))
+        cur_disk = int(data.get("disk", 0))
+        cur_fan = int(data.get("fan", 0))
+        cur_fps = int(data.get("fps", 0))
         cpu_history = [cur_cpu] * GRAPH_SAMPLES
         ram_history = [cur_ram] * GRAPH_SAMPLES
         last_cpu_update = now
@@ -833,6 +905,13 @@ def draw_stats(data, now):
             cur_gput = int(data.get("gput", 0))
             cur_net_ok = int(data.get("net_ok", 0))
             cur_net_ms = int(data.get("net_ms", 0))
+            cur_vram_used_mb = int(data.get("vram_used_mb", 0))
+            cur_vram_total_mb = int(data.get("vram_total_mb", 0))
+            cur_net_up = int(data.get("net_up", 0))
+            cur_net_down = int(data.get("net_down", 0))
+            cur_disk = int(data.get("disk", 0))
+            cur_fan = int(data.get("fan", 0))
+            cur_fps = int(data.get("fps", 0))
             ram_history.append(cur_ram)
             del ram_history[0]
             last_full_update = now
@@ -856,6 +935,22 @@ def draw_stats(data, now):
         items.append(
             ("text", _net_text(), _value_color(cur_net_ms if cur_net_ok else 0))
         )
+    if LARGE_SCREEN:
+        if show_vram:
+            vram_pct = (
+                (cur_vram_used_mb * 100) // cur_vram_total_mb
+                if cur_vram_total_mb > 0
+                else 0
+            )
+            items.append(("text", _vram_text(), _value_color(vram_pct)))
+        if show_net_speed:
+            items.append(("text", _net_speed_text(), C_FG))
+        if show_disk:
+            items.append(("text", _disk_text(), _value_color(cur_disk)))
+        if show_fans:
+            items.append(("text", _fan_text(), C_FG))
+        if show_fps:
+            items.append(("text", _fps_text(), C_FG))
 
     text_count = sum(1 for kind, _, _ in items if kind == "text")
     graph_count = sum(1 for kind, _, _ in items if kind == "graph")

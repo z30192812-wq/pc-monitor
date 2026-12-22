@@ -171,7 +171,8 @@ The MicroPython firmware includes drivers for:
 - **SSD1351** color OLED (128×128) over SPI.
 
 On color displays, values turn **yellow from 80** and **red from 90** (for CPU,
-temperature, RAM, GPU, and ping). The same thresholds color the graphs.
+temperature, RAM, GPU, ping, VRAM, and disk). The same thresholds color the
+graphs.
 
 The layout adapts to the configured `width` and `height`:
 
@@ -336,10 +337,17 @@ The **Snow on full background** checkbox enables animated snow across the whole
 black background of the settings window. Clear it if you do not want snow.
 
 The **View...** button opens a separate window. There you can enable or disable
-each OLED item: CPU load, CPU frequency, CPU graph, CPU temperature, RAM,
-RAM graph, GPU, and NET MIN. This is also where the separate CPU update interval
-is set (0.5–10 s); the other stats use the interval from the main window. The
-board updates the CPU and the other blocks according to their own timers.
+each display item: CPU load, CPU frequency, CPU graph, CPU temperature, RAM,
+RAM graph, GPU, NET MIN, VRAM, network speed, disk usage, fan speed, and FPS.
+This is also where the separate CPU update interval is set (0.5–10 s); the other
+stats use the interval from the main window. The board updates the CPU and the
+other blocks according to their own timers.
+
+VRAM, network speed, disk, fan speed, and FPS are shown only on screens **96 px
+or taller**; on the usual 128×64 OLED the display stays compact. Fan speed comes
+from SpeedFan and FPS from RivaTuner Statistics Server (RTSS); if those programs
+are not running, the corresponding line shows `N/A`. VRAM comes from
+GPUtil/nvidia-smi. Network speed is shown in KiB/s (`NET D… U…K`).
 
 ### If the board is back in the bootloader
 
@@ -447,6 +455,10 @@ the window length depends on the update interval. The grid is 25/50/75%.
 `N/A` if the sensor is unavailable. `NET MIN ...` is the minimum ping out of
 three quick probes; if the PC has no internet, it shows `NET OFF`. If data stops
 arriving, the screen keeps the last values.
+
+On screens 96 px or taller, additional lines appear below the usual ones:
+`VRAM 1.2/8.0G`, `NET D120 U30K`, `DISK 73%`, `FAN 1200RPM`, and `FPS 60`.
+Each can be turned off in the **View...** window.
 
 ### Why values may differ from Task Manager
 

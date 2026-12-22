@@ -200,6 +200,11 @@ def main() -> int:
         "show_ram_graph",
         "show_gpu",
         "show_net",
+        "show_vram",
+        "show_net_speed",
+        "show_disk",
+        "show_fans",
+        "show_fps",
     )
     if cfg.get("wake_pc_display"):
         wake_display()

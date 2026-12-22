@@ -614,13 +614,18 @@ class ViewDialog(tk.Toplevel):
         ("show_ram_graph", "RAM graph"),
         ("show_gpu", "GPU"),
         ("show_net", "NET MIN"),
+        ("show_vram", "VRAM (large screens)"),
+        ("show_net_speed", "Network speed (large)"),
+        ("show_disk", "Disk usage (large)"),
+        ("show_fans", "Fan speed (large)"),
+        ("show_fps", "FPS (large, RTSS)"),
     )
 
     def __init__(self, parent):
         super().__init__(parent)
         self.cfg = load_config()
-        self.title("OLED view")
-        self.geometry("560x430")
+        self.title("Display view")
+        self.geometry("620x560")
         self.resizable(False, False)
         self.configure(bg="#000000")
         self.transient(parent)
@@ -650,10 +655,13 @@ class ViewDialog(tk.Toplevel):
             font=("Segoe UI", 10),
         )
         positions = (
-            (30, 112), (300, 112),
-            (30, 142), (300, 142),
-            (30, 172), (300, 172),
-            (30, 202), (300, 202),
+            (30, 112), (330, 112),
+            (30, 142), (330, 142),
+            (30, 172), (330, 172),
+            (30, 202), (330, 202),
+            (30, 232), (330, 232),
+            (30, 262), (330, 262),
+            (30, 292), (330, 292),
         )
         for (key, text), (x, y) in zip(self.CHECKBOXES, positions):
             cb = tk.Checkbutton(
@@ -664,7 +672,7 @@ class ViewDialog(tk.Toplevel):
         tk.Label(
             self, text="CPU update, sec:", bg="#000000", fg="#e6f2ff",
             font=("Segoe UI", 10)
-        ).place(x=28, y=252)
+        ).place(x=28, y=342)
         tk.Spinbox(
             self, from_=0.5, to=10.0, increment=0.5,
             textvariable=self.cpu_interval_var, width=10,
@@ -672,11 +680,11 @@ class ViewDialog(tk.Toplevel):
             buttonbackground="#15344f", relief="flat",
             highlightthickness=1, highlightbackground="#3d6487",
             highlightcolor="#6ab0e8", font=("Segoe UI", 10),
-        ).place(x=230, y=246)
+        ).place(x=230, y=336)
         tk.Label(
             self, text="0.5 = faster, 10 = slower", bg="#000000", fg="#9fb8d0",
             font=("Segoe UI", 9)
-        ).place(x=365, y=252)
+        ).place(x=365, y=342)
 
         button_style = dict(
             bg="#12314a", fg="#ffffff", activebackground="#1d4a70",
@@ -686,10 +694,10 @@ class ViewDialog(tk.Toplevel):
         )
         tk.Button(
             self, text="Save", command=self.save, **button_style
-        ).place(x=30, y=340)
+        ).place(x=30, y=430)
         tk.Button(
             self, text="Cancel", command=self.close, **button_style
-        ).place(x=135, y=340)
+        ).place(x=135, y=430)
 
     def _redraw(self) -> None:
         if self._snow_after is not None:
@@ -709,11 +717,11 @@ class ViewDialog(tk.Toplevel):
     def _draw_text(self) -> None:
         c = self.canvas
         c.create_text(
-            280, 28, text="OLED view", fill="#ffffff",
+            310, 28, text="Display view", fill="#ffffff",
             font=("Segoe UI", 18, "bold"), anchor="center"
         )
         c.create_text(
-            280, 54, text="Select what to show on the board's screen.",
+            310, 54, text="Select what to show on the board's screen.",
             fill="#9fb8d0", font=("Segoe UI", 10), anchor="center"
         )
         c.create_text(
@@ -721,17 +729,18 @@ class ViewDialog(tk.Toplevel):
             fill="#6fc3ff", font=("Segoe UI", 11, "bold")
         )
         c.create_text(
-            28, 286,
-            text="Graphs hold 60 samples; the window depends on the update interval.",
-            anchor="nw", fill="#9fb8d0", font=("Segoe UI", 9), width=500
+            28, 378,
+            text="Graphs hold 60 samples; the window depends on the update interval.\n"
+                 "VRAM, network speed, disk, fans and FPS appear on screens 96 px or taller.",
+            anchor="nw", fill="#9fb8d0", font=("Segoe UI", 9), width=560
         )
-        c.create_line(28, 320, 532, 320, fill="#23415e")
+        c.create_line(28, 414, 592, 414, fill="#23415e")
 
     def _make_snow(self) -> None:
         self.snow_items = []
         for _ in range(60):
-            x = random.uniform(0, 560)
-            y = random.uniform(0, 430)
+            x = random.uniform(0, 620)
+            y = random.uniform(0, 560)
             r = random.choice((0.8, 1.0, 1.3, 1.7))
             item = self.canvas.create_oval(
                 x - r, y - r, x + r, y + r,
@@ -752,9 +761,9 @@ class ViewDialog(tk.Toplevel):
             for entry in self.snow_items:
                 item, x, y, speed, r = entry
                 y += speed
-                if y > 434:
+                if y > 564:
                     y = -2
-                    x = random.uniform(0, 560)
+                    x = random.uniform(0, 620)
                 entry[1] = x
                 entry[2] = y
                 self.canvas.coords(item, x - r, y - r, x + r, y + r)

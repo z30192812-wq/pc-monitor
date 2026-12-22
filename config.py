@@ -25,6 +25,11 @@ DEFAULTS = {
     "show_ram_graph": True,
     "show_gpu": True,
     "show_net": True,
+    "show_vram": True,
+    "show_net_speed": True,
+    "show_disk": True,
+    "show_fans": True,
+    "show_fps": True,
 }
 
 
@@ -76,6 +81,11 @@ def normalize_config(raw: dict | None) -> dict:
         "show_ram_graph",
         "show_gpu",
         "show_net",
+        "show_vram",
+        "show_net_speed",
+        "show_disk",
+        "show_fans",
+        "show_fps",
     ):
         cfg[key] = _as_bool(raw.get(key), DEFAULTS[key])
     return cfg
