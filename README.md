@@ -86,6 +86,8 @@ The layout adapts to the configured `width` and `height`:
   text items are hidden;
 - 128×128 — full layout with taller graphs.
 
+The **minimum supported resolution is 64×32** (compact text only; graphs appear
+when all text items are hidden). The full interface requires at least 128×64.
 Only **SSD1306 128×64 on ESP32-S3** has been physically tested. SH1106, SH1107,
 and the other sizes are implemented but should be verified on your display.
 SSD1327 and other controllers are not included in the MicroPython drivers; the
