@@ -39,6 +39,9 @@ includes an alternative Wi-Fi variant based on Arduino.
    python -m mpremote connect COM4 fs cp esp32-micropython\sh1106.py :sh1106.py
    python -m mpremote connect COM4 fs cp esp32-micropython\sh1107.py :sh1107.py
    python -m mpremote connect COM4 fs cp esp32-micropython\st7789.py :st7789.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\ili9341.py :ili9341.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\st7735.py :st7735.py
+   python -m mpremote connect COM4 fs cp esp32-micropython\ssd1351.py :ssd1351.py
    python -m mpremote connect COM4 fs cp esp32-micropython\display.json :display.json
    python -m mpremote connect COM4 fs cp esp32-micropython\main.py :main.py
    python -m mpremote connect COM4 reset
@@ -72,6 +75,9 @@ the only file that needs to start automatically at boot.
   - `sh1106.py` — SH1106 driver;
   - `sh1107.py` — SH1107 driver (128×128 / 128×64, based on Peter Lumb's MIT-licensed driver);
   - `st7789.py` — ST7789 color TFT driver (SPI, RGB565);
+  - `ili9341.py` — ILI9341 color TFT driver (uses the ST7789 base);
+  - `st7735.py` — ST7735 color TFT driver (uses the ST7789 base);
+  - `ssd1351.py` — SSD1351 color OLED driver (128×128);
   - `display.json` — display driver, size, address, rotation, and pins;
   - `wifi.json.example` — Wi-Fi credentials template for the network mode;
   - `ESP32_GENERIC_S3-20260824-v1.29.0.bin` — MicroPython 1.29.0 image for
@@ -144,6 +150,12 @@ match them to your wiring):
 ST7789 wiring: VCC 3.3V, GND, SCK, MOSI, CS, DC, RST, and optionally BL
 (backlight). Use the same pin names in `display.json`.
 
+Other color controllers use the same `sck`/`mosi`/`cs`/`dc`/`rst`/`bl` fields:
+
+- `"driver": "ili9341"`, width 240, height 320;
+- `"driver": "st7735"`, width 128, height 160;
+- `"driver": "ssd1351"`, width 128, height 128 (`cs`, `dc`, and `rst` are required).
+
 ## Hardware support
 
 ### OLED controllers and sizes
@@ -153,7 +165,10 @@ The MicroPython firmware includes drivers for:
 - **SSD1306** (and **SSD1309**, which uses the `ssd1306` driver);
 - **SH1106**;
 - **SH1107** (128×128 and 128×64);
-- **ST7789** color TFT (240×240, 240×320, 135×240, 128×128) over SPI.
+- **ST7789** color TFT (240×240, 240×320, 135×240, 128×128) over SPI;
+- **ILI9341** color TFT (240×320) over SPI;
+- **ST7735** color TFT (128×160) over SPI;
+- **SSD1351** color OLED (128×128) over SPI.
 
 On color displays, values turn **yellow from 80** and **red from 90** (for CPU,
 temperature, RAM, GPU, and ping). The same thresholds color the graphs.
@@ -168,9 +183,10 @@ The layout adapts to the configured `width` and `height`:
 The **minimum supported resolution is 64×32** (compact text only; graphs appear
 when all text items are hidden). The full interface requires at least 128×64.
 Only **SSD1306 128×64 on ESP32-S3** has been physically tested. SH1106, SH1107,
-ST7789, and the other sizes are implemented but should be verified on your
-display. The ST7789 driver was imported and instantiated on the board, but no
-physical ST7789 panel was available.
+ST7789, ILI9341, ST7735, SSD1351, and the other sizes are implemented but
+should be verified on your display. The color components were imported and
+instantiated on the board, but no physical color panel was available. ST7735
+128×160 uses the common 0,0 offset; some modules need a small offset.
 SSD1327 and other controllers are not included in the MicroPython drivers; the
 Arduino/U8g2 variant can use the matching U8g2 constructor.
 
@@ -484,4 +500,9 @@ display is blank, first check the address, then the driver and wiring.
 
 The SH1107 driver is based on [peter-l5/SH1107](https://github.com/peter-l5/SH1107)
 (MIT license; the license header is preserved in `sh1107.py`). The SSD1306 driver
-is derived from the MicroPython SSD1306 driver.
+is derived from the MicroPython SSD1306 driver. The ST7789/ILI9341/ST7735
+framebuf base is derived from
+[echo-lalia/st7789fbuf](https://github.com/echo-lalia/st7789fbuf) (MIT). The
+SSD1351 driver is based on
+[rdagger/micropython-ssd1351](https://github.com/rdagger/micropython-ssd1351)
+(MIT).

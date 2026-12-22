@@ -210,12 +210,44 @@ def _pin_out(value):
     return Pin(value, Pin.OUT)
 
 
+def _init_ssd1351(cfg):
+    if SPI is None:
+        raise RuntimeError("SPI is not available")
+    for key in ("sck", "mosi", "cs", "dc", "rst"):
+        if cfg.get(key) is None:
+            raise RuntimeError("SSD1351 needs %s in display.json" % key)
+    import ssd1351
+
+    spi = SPI(
+        cfg.get("spi_id", 1),
+        baudrate=cfg.get("baud", 16000000),
+        sck=Pin(cfg["sck"]),
+        mosi=Pin(cfg["mosi"]),
+    )
+    return ssd1351.SSD1351(
+        spi,
+        Pin(cfg["cs"], Pin.OUT),
+        Pin(cfg["dc"], Pin.OUT),
+        Pin(cfg["rst"], Pin.OUT),
+        cfg["width"],
+        cfg["height"],
+    )
+
+
 def _init_st7789(cfg):
     if SPI is None:
         raise RuntimeError("SPI is not available")
     if cfg.get("sck") is None or cfg.get("mosi") is None or cfg.get("dc") is None:
-        raise RuntimeError("ST7789 needs sck, mosi and dc in display.json")
-    import st7789
+        raise RuntimeError("Color display needs sck, mosi and dc in display.json")
+    if cfg["driver"] == "ili9341":
+        import ili9341
+        cls = ili9341.ILI9341
+    elif cfg["driver"] == "st7735":
+        import st7735
+        cls = st7735.ST7735
+    else:
+        import st7789
+        cls = st7789.ST7789
 
     spi = SPI(
         cfg.get("spi_id", 1),
@@ -223,7 +255,7 @@ def _init_st7789(cfg):
         sck=Pin(cfg["sck"]),
         mosi=Pin(cfg["mosi"]),
     )
-    return st7789.ST7789(
+    return cls(
         spi,
         cfg["width"],
         cfg["height"],
@@ -240,8 +272,10 @@ def _init_display(cfg):
     height = cfg["height"]
     addr = cfg["addr"]
     driver = cfg["driver"]
-    if driver == "st7789":
+    if driver in ("st7789", "ili9341", "st7735"):
         return _init_st7789(cfg)
+    if driver == "ssd1351":
+        return _init_ssd1351(cfg)
     i2c = _make_i2c(cfg["sda"], cfg["scl"])
     if driver == "sh1106":
         import sh1106
@@ -273,9 +307,9 @@ TEXT_COLS = SCREEN_W // 8
 FULL_ANIMATIONS = (
     SCREEN_W == 128
     and SCREEN_H == 64
-    and DISPLAY["driver"] not in ("st7789",)
+    and DISPLAY["driver"] not in ("st7789", "ili9341", "st7735", "ssd1351")
 )
-COLOR_DISPLAY = DISPLAY["driver"] in ("st7789",)
+COLOR_DISPLAY = DISPLAY["driver"] in ("st7789", "ili9341", "st7735", "ssd1351")
 if COLOR_DISPLAY:
     C_BG = 0x0000
     C_FG = 0xFFFF
