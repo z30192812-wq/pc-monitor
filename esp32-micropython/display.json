@@ -1,0 +1,9 @@
+{
+  "driver": "ssd1306",
+  "width": 128,
+  "height": 64,
+  "sda": null,
+  "scl": null,
+  "addr": 60,
+  "rotate": false
+}

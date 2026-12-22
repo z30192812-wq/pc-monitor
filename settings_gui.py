@@ -113,35 +113,55 @@ def is_autostart_installed() -> bool:
         return False
 
 
-def find_board_port() -> str | None:
+def find_board_ports() -> list[str]:
     cfg = load_config()
     explicit = cfg.get("port")
     if explicit:
-        return explicit
-    for port in list_ports.comports():
-        if port.vid == 0x303A:
-            return port.device
-    return None
+        ports = []
+        for item in str(explicit).split(","):
+            item = item.strip()
+            if item and item not in ports:
+                ports.append(item)
+        if ports:
+            return ports
+    esp_ports = [
+        port.device
+        for port in list_ports.comports()
+        if port.vid == 0x303A
+    ]
+    if esp_ports:
+        return esp_ports
+    candidates = [
+        port.device
+        for port in list_ports.comports()
+        if port.device.upper() != "COM1"
+    ]
+    return candidates if len(candidates) == 1 else []
+
+
+def find_board_port() -> str | None:
+    ports = find_board_ports()
+    return ports[0] if ports else None
 
 
 def send_display_off() -> bool:
-    """Turn the OLED off when the user clicks Stop monitor."""
-    port = find_board_port()
-    if not port:
-        return False
-    for _ in range(10):
-        try:
-            with serial.Serial(
-                port, 115200, timeout=0.5, write_timeout=2
-            ) as ser:
-                time.sleep(0.1)
-                ser.write(b'{"cmd":"display_off"}\n')
-                ser.flush()
+    """Turn the OLED off on all configured boards."""
+    sent = False
+    for port in find_board_ports():
+        for _ in range(10):
+            try:
+                with serial.Serial(
+                    port, 115200, timeout=0.5, write_timeout=2
+                ) as ser:
+                    time.sleep(0.1)
+                    ser.write(b'{"cmd":"display_off"}\n')
+                    ser.flush()
+                    time.sleep(0.2)
+                sent = True
+                break
+            except Exception:
                 time.sleep(0.2)
-            return True
-        except Exception:
-            time.sleep(0.2)
-    return False
+    return sent
 
 
 def set_autostart(enabled: bool) -> tuple[bool, str]:
@@ -370,11 +390,11 @@ class SettingsApp:
             fill="#6fc3ff", font=("Segoe UI", 11, "bold")
         )
         c.create_text(
-            40, 112, text="COM port:", anchor="nw",
+            40, 112, text="COM ports:", anchor="nw",
             fill="#e6f2ff", font=("Segoe UI", 10)
         )
         c.create_text(
-            370, 112, text="empty — auto-detect", anchor="nw",
+            370, 112, text="empty — all ESP boards, or COM4,COM5", anchor="nw",
             fill="#9fb8d0", font=("Segoe UI", 9)
         )
         c.create_text(

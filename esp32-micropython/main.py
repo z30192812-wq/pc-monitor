@@ -20,25 +20,153 @@ fires a beam at a bomb.
 
 import json
 import math
+import os
 import sys
 import time
 
 import machine
-import uselect
-from machine import I2C, Pin
+try:
+    import uselect
+except ImportError:
+    import select as uselect
+
+try:
+    from machine import I2C, Pin, SoftI2C
+except ImportError:
+    from machine import I2C, Pin
+    SoftI2C = getattr(machine, "SoftI2C", None)
+
 import ssd1306
 
-OLED_SDA = 10
-OLED_SCL = 11
 
-i2c = I2C(0, sda=Pin(OLED_SDA), scl=Pin(OLED_SCL), freq=400000)
-oled = ssd1306.SSD1306_I2C(128, 64, i2c)
+DISPLAY_DEFAULTS = {
+    "driver": "ssd1306",
+    "width": 128,
+    "height": 64,
+    "sda": None,
+    "scl": None,
+    "addr": 0x3C,
+    "rotate": False,
+}
+
+
+def _board_pins():
+    try:
+        name = os.uname().machine.lower()
+    except Exception:
+        name = ""
+    if "esp8266" in name:
+        return 4, 5
+    if "esp32s3" in name or "esp32-s3" in name:
+        return 10, 11
+    if "esp32s2" in name or "esp32-s2" in name:
+        return 8, 9
+    if "esp32c3" in name or "esp32-c3" in name:
+        return 8, 9
+    if "esp32c6" in name or "esp32-c6" in name:
+        return 8, 9
+    if "esp32h2" in name or "esp32-h2" in name:
+        return 8, 9
+    return 21, 22
+
+
+def _load_display_config():
+    cfg = DISPLAY_DEFAULTS.copy()
+    try:
+        with open("display.json") as f:
+            raw = json.load(f)
+    except Exception:
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    if "driver" in raw:
+        cfg["driver"] = str(raw["driver"]).lower()
+    for key in ("width", "height", "addr"):
+        if key in raw:
+            try:
+                cfg[key] = int(raw[key])
+            except Exception:
+                pass
+    for key in ("sda", "scl"):
+        if key in raw and raw[key] is not None:
+            try:
+                cfg[key] = int(raw[key])
+            except Exception:
+                pass
+    cfg["rotate"] = bool(raw.get("rotate", False))
+    if cfg["sda"] is None or cfg["scl"] is None:
+        default_sda, default_scl = _board_pins()
+        if cfg["sda"] is None:
+            cfg["sda"] = default_sda
+        if cfg["scl"] is None:
+            cfg["scl"] = default_scl
+    return cfg
+
+
+def _make_i2c(sda, scl):
+    try:
+        return I2C(0, sda=Pin(sda), scl=Pin(scl), freq=400000)
+    except Exception:
+        if SoftI2C is None:
+            raise
+        return SoftI2C(sda=Pin(sda), scl=Pin(scl), freq=400000)
+
+
+def _init_display(cfg):
+    i2c = _make_i2c(cfg["sda"], cfg["scl"])
+    width = cfg["width"]
+    height = cfg["height"]
+    addr = cfg["addr"]
+    driver = cfg["driver"]
+    if driver == "sh1106":
+        import sh1106
+        cls = sh1106.SH1106_I2C
+    elif driver == "sh1107":
+        import sh1107
+        try:
+            return sh1107.SH1107_I2C(width, height, i2c, address=addr)
+        except OSError:
+            alt = 0x3D if addr == 0x3C else 0x3C
+            print("OLED address", hex(addr), "failed, trying", hex(alt))
+            return sh1107.SH1107_I2C(width, height, i2c, address=alt)
+    else:
+        if driver not in ("ssd1306", "ssd1309"):
+            print("Unknown driver", driver, "- using ssd1306")
+        cls = ssd1306.SSD1306_I2C
+    try:
+        return cls(width, height, i2c, addr=addr)
+    except OSError:
+        alt = 0x3D if addr == 0x3C else 0x3C
+        print("OLED address", hex(addr), "failed, trying", hex(alt))
+        return cls(width, height, i2c, addr=alt)
+
+
+DISPLAY = _load_display_config()
+SCREEN_W = DISPLAY["width"]
+SCREEN_H = DISPLAY["height"]
+TEXT_COLS = SCREEN_W // 8
+FULL_ANIMATIONS = SCREEN_W == 128 and SCREEN_H == 64
+oled = _init_display(DISPLAY)
+try:
+    if DISPLAY["rotate"]:
+        oled.rotate(1)
+except Exception:
+    pass
+print(
+    "OLED %s %dx%d SDA%d SCL%d"
+    % (
+        DISPLAY["driver"],
+        SCREEN_W,
+        SCREEN_H,
+        DISPLAY["sda"],
+        DISPLAY["scl"],
+    )
+)
 
 # Two history graphs: 60 samples each. The window length depends on
 # the selected CPU and other update intervals.
 GRAPH_X = 1
-GRAPH_W = 126
-GRAPH_H = 10
+GRAPH_W = SCREEN_W - 2
 GRAPH_SAMPLES = 60
 cpu_history = [0] * GRAPH_SAMPLES
 ram_history = [0] * GRAPH_SAMPLES
@@ -70,21 +198,41 @@ show_net = True
 
 
 def show_message(line1, line2=""):
+    max_cols = max(1, TEXT_COLS)
+    if len(line1) > max_cols:
+        line1 = "PC" if line1 == "PC Monitor" else line1[:max_cols]
+    if len(line2) > max_cols:
+        if line2 == "Waiting USB data" and max_cols >= 8:
+            line2 = "Wait USB"
+        else:
+            line2 = line2[:max_cols]
+    line1_y = max(0, SCREEN_H // 2 - 10)
+    line2_y = min(SCREEN_H - 8, line1_y + 16) if line2 else 0
     oled.fill(0)
-    oled.text(line1, 0, 22)
+    oled.text(
+        line1,
+        max(0, (SCREEN_W - len(line1) * 8) // 2),
+        line1_y,
+    )
     if line2:
-        oled.text(line2, 0, 38)
+        oled.text(
+            line2,
+            max(0, (SCREEN_W - len(line2) * 8) // 2),
+            line2_y,
+        )
     oled.show()
 
 
-def draw_graph(history, top):
-    """Full-width graph. top is the y coordinate of the frame's top edge."""
-    oled.rect(0, top, 128, 12, 1)
+def draw_graph(history, top, height):
+    """Full-width graph. top is the top edge, height is the inner height."""
+    if height < 1 or GRAPH_W < 2:
+        return
+    oled.rect(0, top, SCREEN_W, height + 2, 1)
     inner_y = top + 1
     count = len(history)
     span = GRAPH_W - 1
 
-    # Interpolate the history across 126 pixels to get a smooth area,
+    # Interpolate the history across the graph width to get a smooth area,
     # like Task Manager.
     for x in range(GRAPH_X, GRAPH_X + GRAPH_W):
         if count > 1:
@@ -97,22 +245,140 @@ def draw_graph(history, top):
             value = history[count - 1]
         else:
             value = history[index] + (history[index + 1] - history[index]) * frac
-        height = int(value * GRAPH_H / 100)
-        if height > 0:
-            oled.fill_rect(x, inner_y + GRAPH_H - height, 1, height, 1)
+        bar = int(value * height / 100)
+        if bar > 0:
+            oled.fill_rect(x, inner_y + height - bar, 1, bar, 1)
 
     # 25/50/75% grid; XOR keeps it visible on both filled and empty background.
     for percent in (25, 50, 75):
-        y = inner_y + GRAPH_H - (GRAPH_H * percent // 100)
+        y = inner_y + height - (height * percent // 100)
         for x in range(GRAPH_X, GRAPH_X + GRAPH_W, 8):
             oled.pixel(x, y, oled.pixel(x, y) ^ 1)
+
+
+def _fit(text):
+    return text[:max(1, TEXT_COLS)]
+
+
+def _freq_full(freq):
+    if freq <= 0:
+        return "N/A"
+    if freq >= 10000:
+        return "%dGHz" % (freq // 1000)
+    return "%d.%02dGHz" % (freq // 1000, (freq % 1000) // 10)
+
+
+def _freq_short(freq):
+    if freq <= 0:
+        return "N/A"
+    return "%dG" % ((freq + 500) // 1000)
+
+
+def _cpu_text():
+    cols = TEXT_COLS
+    if show_cpu and show_freq:
+        if cur_freq <= 0:
+            if cols >= 12:
+                return _fit("CPU %d%% N/A" % cur_cpu)
+            return _fit("CPU %d%%" % cur_cpu)
+        if cols >= 16:
+            return _fit("CPU %d%% %s" % (cur_cpu, _freq_full(cur_freq)))
+        if cols >= 13:
+            return _fit(
+                "CPU %d%% %d.%dG"
+                % (
+                    cur_cpu,
+                    cur_freq // 1000,
+                    ((cur_freq % 1000) // 100),
+                )
+            )
+        if cols >= 11:
+            return _fit("CPU %d%% %s" % (cur_cpu, _freq_short(cur_freq)))
+        return _fit("CPU %d%%" % cur_cpu)
+    if show_cpu:
+        return _fit("CPU %d%%" % cur_cpu)
+    if show_freq:
+        if cur_freq <= 0:
+            return _fit("CPU N/A")
+        if cols >= 11:
+            return _fit("CPU %s" % _freq_full(cur_freq))
+        return _fit("CPU %s" % _freq_short(cur_freq))
+    return None
+
+
+def _temp_text():
+    if cur_cput > 0:
+        text = "TEMP %dC" % cur_cput
+        if len(text) <= TEXT_COLS:
+            return text
+        return _fit("T%dC" % cur_cput)
+    if TEXT_COLS >= 8:
+        return _fit("TEMP N/A")
+    return _fit("T N/A")
+
+
+def _ram_text():
+    cols = TEXT_COLS
+    if cur_ram_total_mb > 0:
+        used_tenths = (cur_ram_used_mb * 10) // 1024
+        total_tenths = (cur_ram_total_mb * 10) // 1024
+        full = "RAM %d.%d/%d.%dG" % (
+            used_tenths // 10,
+            used_tenths % 10,
+            total_tenths // 10,
+            total_tenths % 10,
+        )
+        if cols >= 16:
+            with_percent = full + " %d%%" % cur_ram
+            if len(with_percent) <= cols:
+                return with_percent
+            return _fit(full)
+        if cols >= 12 and len(full) <= cols:
+            return full
+        return _fit("RAM %d%%" % cur_ram)
+    if cols >= 7:
+        return _fit("RAM %d%%" % cur_ram)
+    return _fit("R%d%%" % cur_ram)
+
+
+def _gpu_text():
+    cols = TEXT_COLS
+    if cur_gput > 0:
+        full = "GPU %d%% %dC" % (cur_gpu, cur_gput)
+        if len(full) <= cols:
+            return full
+        if cols >= 8:
+            return _fit("GPU %d%%" % cur_gpu)
+        return _fit("G%d%%" % cur_gpu)
+    if cols >= 10:
+        return _fit("GPU %d%% N/A" % cur_gpu)
+    if cols >= 8:
+        return _fit("GPU %d%%" % cur_gpu)
+    return _fit("G%d%%" % cur_gpu)
+
+
+def _net_text():
+    cols = TEXT_COLS
+    if cur_net_ok:
+        full = "NET MIN %3dms" % min(cur_net_ms, 999)
+        if len(full) <= cols:
+            return full
+        short = "NET %dms" % min(cur_net_ms, 999)
+        if len(short) <= cols:
+            return short
+        return _fit("N%dms" % min(cur_net_ms, 999))
+    if cols >= 7:
+        return _fit("NET OFF")
+    return _fit("NO NET")
 
 
 # PC sleep mode: if no data arrives for longer than SLEEP_DELAY_MS, show
 # the 3D cube and the "person shoots a bomb" scene in turn.
 SLEEP_DELAY_MS = 3000
 SLEEP_SCENE_MS = 8000
-CUBE_SCALE = 14
+CUBE_SCALE = 14 if FULL_ANIMATIONS else max(
+    4, min(SCREEN_W, SCREEN_H) // 6
+)
 CUBE_VERTICES = (
     (-1, -1, -1),
     (1, -1, -1),
@@ -133,7 +399,11 @@ CUBE_EDGES = (
 def draw_cube(now):
     """Rotating wireframe 3D cube for PC sleep mode."""
     oled.fill(0)
-    oled.text("PC SLEEP", 32, 0)
+    oled.text(
+        "PC SLEEP",
+        max(0, (SCREEN_W - 8 * 8) // 2),
+        0,
+    )
 
     t = now / 1000.0
     ay = t * 1.15
@@ -158,8 +428,8 @@ def draw_cube(now):
         k = 1.0 / (1.0 - z2 * 0.16)
         points.append(
             (
-                int(64 + x2 * CUBE_SCALE * k),
-                int(37 + y2 * CUBE_SCALE * k),
+                int(SCREEN_W // 2 + x2 * CUBE_SCALE * k),
+                int(SCREEN_H // 2 + 5 + y2 * CUBE_SCALE * k),
             )
         )
 
@@ -339,88 +609,69 @@ def draw_stats(data, now):
             last_full_update = now
 
     oled.fill(0)
-    y = 0
-
-    if cur_freq > 0:
-        if cur_freq >= 10000:
-            freq_text = "%dGHz" % (cur_freq // 1000)
-        else:
-            freq_text = "%d.%02dGHz" % (
-                cur_freq // 1000, (cur_freq % 1000) // 10
-            )
-    else:
-        freq_text = "N/A"
-
+    items = []
     if show_cpu or show_freq:
-        if show_cpu and show_freq:
-            if cur_freq > 0:
-                cpu_line = "CPU %d%% %s" % (cur_cpu, freq_text)
-                if len(cpu_line) > 16:
-                    cpu_line = "CPU %d%% %dGHz" % (
-                        cur_cpu, cur_freq // 1000
-                    )
-            else:
-                cpu_line = "CPU %d%% N/A" % cur_cpu
-        elif show_cpu:
-            cpu_line = "CPU %d%%" % cur_cpu
-        else:
-            if cur_freq > 0:
-                cpu_line = "CPU %s" % freq_text
-            else:
-                cpu_line = "CPU N/A"
-        oled.text(cpu_line, 0, y)
-        y += 8
-
+        items.append(("text", _cpu_text()))
     if show_cpu_graph:
-        draw_graph(cpu_history, y)
-        y += 10
-
+        items.append(("graph", cpu_history))
     if show_temp:
-        if cur_cput > 0:
-            oled.text("TEMP %dC" % cur_cput, 0, y)
-        else:
-            oled.text("TEMP N/A", 0, y)
-        y += 8
-
+        items.append(("text", _temp_text()))
     if show_ram:
-        if cur_ram_total_mb > 0:
-            used_tenths = (cur_ram_used_mb * 10) // 1024
-            total_tenths = (cur_ram_total_mb * 10) // 1024
-            ram_text = "RAM %d.%d/%d.%dG" % (
-                used_tenths // 10,
-                used_tenths % 10,
-                total_tenths // 10,
-                total_tenths % 10,
-            )
-            percent_text = " %d%%" % cur_ram
-            if len(ram_text) + len(percent_text) <= 16:
-                ram_text += percent_text
-            oled.text(ram_text, 0, y)
-        else:
-            oled.text("RAM %d%%" % cur_ram, 0, y)
-        y += 8
-
+        items.append(("text", _ram_text()))
     if show_ram_graph:
-        draw_graph(ram_history, y)
-        y += 10
-
+        items.append(("graph", ram_history))
     if show_gpu:
-        if cur_gput > 0:
-            oled.text("GPU %d%% %dC" % (cur_gpu, cur_gput), 0, y)
-        else:
-            oled.text("GPU %d%% N/A" % cur_gpu, 0, y)
-        y += 8
-
+        items.append(("text", _gpu_text()))
     if show_net:
-        if cur_net_ok:
-            oled.text("NET MIN %3dms" % min(cur_net_ms, 999), 0, y)
+        items.append(("text", _net_text()))
+
+    text_count = sum(1 for kind, _ in items if kind == "text")
+    graph_count = sum(1 for kind, _ in items if kind == "graph")
+    plan = []
+
+    if SCREEN_H < 64:
+        # Small screens: text rows first; graphs only when no text is shown.
+        if text_count:
+            remaining = SCREEN_H // 8
+            for kind, value in items:
+                if kind == "text" and remaining > 0:
+                    plan.append(("text", value, 8))
+                    remaining -= 1
+        elif graph_count:
+            outer = SCREEN_H // graph_count
+            for kind, value in items:
+                if kind == "graph":
+                    plan.append(("graph", value, max(1, outer - 2)))
+    else:
+        graph_outer = []
+        available = SCREEN_H - text_count * 8
+        if graph_count and available >= graph_count * 4:
+            base = available // graph_count
+            rem = available % graph_count
+            graph_outer = [
+                base + (1 if i < rem else 0) for i in range(graph_count)
+            ]
+        gi = 0
+        for kind, value in items:
+            if kind == "text":
+                plan.append(("text", value, 8))
+            elif gi < len(graph_outer):
+                outer = graph_outer[gi]
+                plan.append(("graph", value, outer - 2))
+                gi += 1
+
+    y = 0
+    for kind, value, height in plan:
+        if kind == "text":
+            oled.text(value, 0, y)
+            y += 8
         else:
-            oled.text("NET OFF", 0, y)
-        y += 8
+            draw_graph(value, y, height)
+            y += height + 2
 
-    if y == 0:
-        oled.text("PC Monitor", 28, 24)
-
+    if not plan:
+        show_message("PC Monitor")
+        return
     oled.show()
 
 
@@ -429,8 +680,15 @@ print("PC Monitor USB ready")
 first_data = True
 
 # Watchdog: if OLED or USB communication hangs, the board reboots itself
-# after 10 seconds and continues receiving data.
-wdt = machine.WDT(timeout=10000)
+# after 10 seconds and continues receiving data. Some boards (notably
+# ESP8266) have no WDT or use a different constructor; continue without it.
+try:
+    wdt = machine.WDT(timeout=10000)
+except Exception:
+    try:
+        wdt = machine.WDT()
+    except Exception:
+        wdt = None
 draw_count = 0
 last_data = time.ticks_ms()
 sleeping = False
@@ -443,13 +701,23 @@ display_off = False
 
 # Poll USB without blocking: while there is no data, animations can be drawn,
 # and as soon as a line arrives, return to the normal screen.
-poller = uselect.poll()
-poller.register(sys.stdin, uselect.POLLIN)
+try:
+    poller = uselect.poll()
+    poller.register(sys.stdin, uselect.POLLIN)
+except Exception:
+    poller = None
 
 try:
     while True:
-        events = poller.poll(20)
-        wdt.feed()
+        if poller is not None:
+            events = poller.poll(20)
+        else:
+            try:
+                events = uselect.select([sys.stdin], [], [], 0.02)[0]
+            except Exception:
+                events = []
+        if wdt is not None:
+            wdt.feed()
         now = time.ticks_ms()
 
         if events:
@@ -520,20 +788,26 @@ try:
                     sleep_scene = -1
                     print("SLEEP")
 
-                phase = time.ticks_diff(now, sleep_start) % (
-                    2 * SLEEP_SCENE_MS
-                )
-                if phase < SLEEP_SCENE_MS:
+                if not FULL_ANIMATIONS:
                     if sleep_scene != 0:
                         sleep_scene = 0
                         print("SCENE CUBE")
                     draw_cube(now)
                 else:
-                    if sleep_scene != 1:
-                        sleep_scene = 1
-                        print("SCENE NUKE")
-                    nuke_t = ((phase - SLEEP_SCENE_MS) % 4000) / 1000.0
-                    draw_nuke(nuke_t)
+                    phase = time.ticks_diff(now, sleep_start) % (
+                        2 * SLEEP_SCENE_MS
+                    )
+                    if phase < SLEEP_SCENE_MS:
+                        if sleep_scene != 0:
+                            sleep_scene = 0
+                            print("SCENE CUBE")
+                        draw_cube(now)
+                    else:
+                        if sleep_scene != 1:
+                            sleep_scene = 1
+                            print("SCENE NUKE")
+                        nuke_t = ((phase - SLEEP_SCENE_MS) % 4000) / 1000.0
+                        draw_nuke(nuke_t)
 except KeyboardInterrupt:
     show_message("PC Monitor", "Stopped")
 except Exception:

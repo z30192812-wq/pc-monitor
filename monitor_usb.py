@@ -1,13 +1,14 @@
-"""Send PC statistics to the ESP32 over a USB cable (serial port).
+"""Send PC statistics to one or more ESP boards over USB (serial port).
 
 Run:
     pip install -r requirements.txt
-    python monitor_usb.py            # auto-detects the ESP32 COM port
-    python monitor_usb.py COM3       # or specify the port manually
+    python monitor_usb.py            # auto-detects all ESP boards
+    python monitor_usb.py COM3       # or specify the port(s) manually
+    python monitor_usb.py COM3,COM4
 
-The script sends a JSON line to the ESP32; the CPU and other update intervals
-are set in config.json (0.5 s by default). The esp32-usb firmware receives it
-and draws it on the OLED.
+The script sends a JSON line to every board; the CPU and other update intervals
+are set in config.json (0.5 s by default). The firmware receives it and draws
+it on the OLED.
 """
 
 from __future__ import annotations
@@ -29,36 +30,102 @@ BAUD = 115200
 ESP32_USB_VID = 0x303A
 
 
-def find_port(explicit: str | None) -> str:
+def find_ports(explicit: str | None) -> list[str]:
+    """Return one or more COM ports.
+
+    An explicit value may be comma-separated, e.g. "COM4,COM5". If it is
+    empty, return every ESP32 USB port. Only when no ESP VID is found and a
+    single other candidate exists, use that candidate.
+    """
     if explicit:
-        return explicit
+        ports = []
+        for item in str(explicit).split(","):
+            item = item.strip()
+            if item and item not in ports:
+                ports.append(item)
+        if ports:
+            return ports
 
     ports = list(list_ports.comports())
-    esp_ports = [p for p in ports if p.vid == ESP32_USB_VID]
-    if len(esp_ports) == 1:
-        return esp_ports[0].device
-    if len(esp_ports) > 1:
-        names = ", ".join(p.device for p in esp_ports)
-        raise RuntimeError(
-            f"Found multiple ESP32 ports: {names}. "
-            "Specify the right one: python monitor_usb.py COM3"
-        )
+    esp_ports = [p.device for p in ports if p.vid == ESP32_USB_VID]
+    if esp_ports:
+        return esp_ports
 
-    candidates = [p for p in ports if p.device.upper() != "COM1"]
+    candidates = [p.device for p in ports if p.device.upper() != "COM1"]
     if len(candidates) == 1:
-        return candidates[0].device
+        return candidates
 
     names = ", ".join(p.device for p in ports) or "no ports"
     raise RuntimeError(
-        f"Could not uniquely detect the ESP32 port (available: {names}). "
-        "Specify it manually: python monitor_usb.py COM3"
+        f"Could not detect ESP32 ports (available: {names}). "
+        "Specify them manually: python monitor_usb.py COM4,COM5"
     )
+
+
+def find_port(explicit: str | None) -> str:
+    """Backward-compatible single-port helper."""
+    return find_ports(explicit)[0]
 
 
 def open_port(port: str) -> serial.Serial:
     ser = serial.Serial(port, BAUD, timeout=0.5, write_timeout=2)
     ser.reset_input_buffer()
     return ser
+
+
+class BoardLink:
+    def __init__(self, port: str):
+        self.port = port
+        self.ser = None
+
+    def open(self):
+        if self.ser is None:
+            self.ser = open_port(self.port)
+        return self.ser
+
+    def close(self) -> None:
+        if self.ser is not None:
+            try:
+                self.ser.close()
+            except Exception:
+                pass
+            self.ser = None
+
+    def write(self, payload: bytes) -> None:
+        self.ser.write(payload)
+        self.ser.flush()
+
+    def responses(self) -> str:
+        waiting = self.ser.in_waiting
+        if not waiting:
+            return ""
+        return self.ser.read(waiting).decode("utf-8", "replace").strip()
+
+
+def open_links(explicit: str | None, links: dict) -> tuple[bool, str]:
+    """Open all desired ports and close ports no longer desired."""
+    try:
+        ports = find_ports(explicit)
+    except Exception as exc:
+        return False, str(exc)
+    errors = []
+    for port in ports:
+        link = links.get(port)
+        if link is None:
+            link = BoardLink(port)
+            links[port] = link
+        if link.ser is None:
+            try:
+                link.open()
+                print(f"Connected to {port}.", flush=True)
+            except Exception as exc:
+                errors.append(f"{port}: {exc}")
+    desired = set(ports)
+    for port in list(links):
+        if port not in desired:
+            links[port].close()
+            del links[port]
+    return any(link.ser is not None for link in links.values()), "; ".join(errors)
 
 
 def send_display_off(ser) -> None:
@@ -96,7 +163,7 @@ def main() -> int:
         "port",
         nargs="?",
         default=cfg.get("port") or None,
-        help="Board COM port, e.g. COM4 (config.json is used by default)",
+        help="COM port or comma-separated list; empty = all ESP boards",
     )
     parser.add_argument(
         "--interval",
@@ -134,73 +201,81 @@ def main() -> int:
 
     # After an ESP32 reset, the port may disappear for a couple of seconds or
     # not be ready yet; wait instead of failing.
+    links = {}
     last_error = None
-    while True:
-        try:
-            port = find_port(args.port)
-            ser = open_port(port)
+    while not any(link.ser is not None for link in links.values()):
+        ok, error = open_links(args.port, links)
+        if ok:
             break
-        except Exception as exc:
-            message = str(exc)
-            if message != last_error:
-                print(f"Waiting for port: {message}", flush=True)
-                last_error = message
-            time.sleep(1)
+        message = error or "no serial port available"
+        if message != last_error:
+            print(f"Waiting for port: {message}", flush=True)
+            last_error = message
+        time.sleep(1)
+    if error:
+        print(f"Some ports unavailable: {error}", flush=True)
 
+    open_ports = [
+        port for port, link in links.items() if link.ser is not None
+    ]
     print(
-        f"Sending stats to {port} every {send_interval:.2f} s "
+        f"Sending stats to {', '.join(open_ports)} every "
+        f"{send_interval:.2f} s "
         f"(CPU every {cpu_interval:.2f} s, other stats every {interval:.2f} s). "
         "Press Ctrl+C to exit.",
         flush=True,
     )
 
+    last_refresh = time.monotonic()
     try:
         while True:
             started = time.monotonic()
+            if started - last_refresh >= 2.0 or not any(
+                link.ser is not None for link in links.values()
+            ):
+                open_links(args.port, links)
+                last_refresh = time.monotonic()
+
             data = collect_stats()
             data["oled_sleep_after"] = cfg.get("oled_sleep_after", 60)
             data["interval"] = interval
             data["cpu_interval"] = cpu_interval
             for key in show_keys:
                 data[key] = 1 if cfg.get(key, True) else 0
-            payload = json.dumps(data, separators=(",", ":")) + "\n"
-            try:
-                ser.write(payload.encode("ascii"))
-                ser.flush()
-                # Read board responses (RX OK / error messages) so the board's
-                # USB buffer does not overflow.
-                waiting = ser.in_waiting
-                if waiting:
-                    text = ser.read(waiting).decode("utf-8", "replace").strip()
-                    if text:
-                        print(f"ESP32: {text}", flush=True)
-            except serial.SerialException as exc:
-                print(f"Port {port} disappeared ({exc}), reconnecting...")
+            payload = (
+                json.dumps(data, separators=(",", ":")) + "\n"
+            ).encode("ascii")
+
+            for link in list(links.values()):
+                if link.ser is None:
+                    continue
                 try:
-                    ser.close()
-                except Exception:
-                    pass
-                while True:
-                    time.sleep(1)
-                    try:
-                        port = find_port(args.port)
-                        ser = open_port(port)
-                        print(f"Connected to {port}.")
-                        break
-                    except Exception as reconnect_error:
-                        print(f"Waiting for port: {reconnect_error}")
-                continue
+                    link.write(payload)
+                    # Read board responses (RX OK / error messages) so the
+                    # board's USB buffer does not overflow.
+                    text = link.responses()
+                    if text:
+                        for line in text.splitlines():
+                            if line.strip():
+                                print(
+                                    f"ESP32[{link.port}]: {line.strip()}",
+                                    flush=True,
+                                )
+                except (serial.SerialException, OSError) as exc:
+                    print(
+                        f"Port {link.port} disappeared ({exc}), reconnecting...",
+                        flush=True,
+                    )
+                    link.close()
 
             elapsed = time.monotonic() - started
             time.sleep(max(0.0, send_interval - elapsed))
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
-        send_display_off(ser)
-        try:
-            ser.close()
-        except Exception:
-            pass
+        for link in links.values():
+            send_display_off(link.ser)
+            link.close()
     return 0
 
 

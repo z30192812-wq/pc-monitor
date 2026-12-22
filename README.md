@@ -10,7 +10,7 @@ includes an alternative Wi-Fi variant based on Arduino.
 ## Files
 
 - `stats.py` — collects PC statistics.
-- `monitor_usb.py` — sends statistics to the ESP32 over a COM port (USB).
+- `monitor_usb.py` — sends statistics to one or more ESP boards over USB.
 - `settings_gui.py` — settings window with monitor start/stop controls.
 - `settings.bat` — quick launch for the settings window.
 - `config.py`, `config.json` — monitor and window settings.
@@ -18,28 +18,96 @@ includes an alternative Wi-Fi variant based on Arduino.
 - `monitor.py` — HTTP server for the Wi-Fi variant.
 - `esp32-micropython/` — current firmware:
   - `main.py` — receives JSON over USB and draws it on the OLED;
-  - `ssd1306.py` — display driver;
-  - `ESP32_GENERIC_S3-20260824-v1.29.0.bin` — MicroPython 1.29.0 image.
+  - `ssd1306.py` — SSD1306/SSD1309 driver;
+  - `sh1106.py` — SH1106 driver;
+  - `sh1107.py` — SH1107 driver (128×128 / 128×64, based on Peter Lumb's MIT-licensed driver);
+  - `display.json` — OLED driver, size, address, rotation, and I2C pins;
+  - `ESP32_GENERIC_S3-20260824-v1.29.0.bin` — MicroPython 1.29.0 image for
+    ESP32-S3 (other boards need their own MicroPython build).
 - `esp32-usb/` — alternative Arduino firmware (PlatformIO).
 - `esp32/pc_monitor_esp32s3/pc_monitor_esp32s3.ino` — Wi-Fi sketch for Arduino IDE.
 - `requirements.txt` — Python dependencies.
 
 ## Display wiring
 
-| Display | ESP32-S3 |
+| Display | ESP32-S3 (default) |
 |---------|----------|
 | VCC     | 3.3V |
 | GND     | GND |
 | SDA     | GPIO 10 |
 | SCL     | GPIO 11 |
 
-The firmware uses exactly these pins. If the display does not respond, try
-swapping SDA and SCL.
+The MicroPython firmware reads the OLED settings from `display.json` on the
+board. If `sda` or `scl` is `null`, it uses the board defaults below:
+
+| Board | SDA | SCL |
+|-------|-----|-----|
+| ESP32-S3 | 10 | 11 |
+| ESP32-S2 | 8 | 9 |
+| ESP32-C3 / C6 / H2 | 8 | 9 |
+| ESP32 (classic) | 21 | 22 |
+| ESP8266 | 4 | 5 |
+
+These are only defaults; check your board's pinout and wiring. Put explicit
+numbers in `display.json` if your wiring differs. If the display does not
+respond, try swapping SDA and SCL.
+
+Example `display.json` for a 1.3" SH1106 display:
+
+```json
+{
+  "driver": "sh1106",
+  "width": 128,
+  "height": 64,
+  "sda": 10,
+  "scl": 11,
+  "addr": 60,
+  "rotate": false
+}
+```
+
+`addr` is decimal (`60` = `0x3C`, `61` = `0x3D`). The firmware also tries the
+other address if initialization fails.
+
+## Hardware support
+
+### OLED controllers and sizes
+
+The MicroPython firmware includes drivers for:
+
+- **SSD1306** (and **SSD1309**, which uses the `ssd1306` driver);
+- **SH1106**;
+- **SH1107** (128×128 and 128×64).
+
+The layout adapts to the configured `width` and `height`:
+
+- 128×64 — full layout (CPU line, both graphs, TEMP, RAM, GPU, NET);
+- 128×32 / 64×48 / 64×32 — compact text layout; graphs are shown only when all
+  text items are hidden;
+- 128×128 — full layout with taller graphs.
+
+Only **SSD1306 128×64 on ESP32-S3** has been physically tested. SH1106, SH1107,
+and the other sizes are implemented but should be verified on your display.
+SSD1327 and other controllers are not included in the MicroPython drivers; the
+Arduino/U8g2 variant can use the matching U8g2 constructor.
+
+### ESP boards
+
+The same MicroPython firmware is intended for boards with an I2C OLED and a
+USB/UART serial connection:
+
+- ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C6, ESP32-H2;
+- ESP8266 is experimental (no watchdog by default; use a USB-UART adapter and
+  the pin defaults above).
+
+The firmware uses hardware I2C first, then falls back to `SoftI2C`; the
+watchdog and USB polling are also guarded for boards that lack those APIs.
+The PC sender does not care which board model is connected.
 
 ## Running (USB, current variant)
 
-The board must be connected to its native USB port. Install the dependencies
-on the PC:
+Connect the board over USB: native USB on ESP32-S2/S3/C3, or the USB-UART
+port on classic ESP32/ESP8266. Install the dependencies on the PC:
 
 ```powershell
 cd pc-monitor
@@ -52,12 +120,14 @@ Start sending statistics:
 python monitor_usb.py
 ```
 
-The script auto-detects the ESP32 port (VID `303A`). If there are several ports
-or you need a specific one:
+The script auto-detects all ESP32 USB ports (VID `303A`) and sends to every one
+of them. To target specific ports, pass a comma-separated list:
 
 ```powershell
 python monitor_usb.py COM4
+python monitor_usb.py COM4,COM5
 ```
+
 
 By default, data is sent **twice per second (0.5 s)**. The CPU frequency is
 configured separately — see the settings window and the **View...** dialog. To
@@ -75,6 +145,20 @@ python monitor_usb.py --cpu-interval 0.5
 
 Press `Ctrl+C` to exit. The board shows statistics while the script is running.
 
+### Multiple ESP boards
+
+Leave the `COM ports` field empty to send to **every** detected ESP32 USB port,
+or enter a list such as `COM4,COM5`. All boards receive the same statistics, so
+each ESP/OLED pair can be placed in a different room or used with a different
+display configuration in its own `display.json`. The monitor reconnects a port
+automatically and picks up newly connected ESP boards while it is running.
+
+The same list can be passed on the command line:
+
+```powershell
+python monitor_usb.py COM4,COM5
+```
+
 ### Settings window
 
 Open the settings window:
@@ -87,7 +171,7 @@ or double-click `settings.bat`.
 
 In the window you can configure:
 
-- COM port (empty — auto-detect);
+- COM ports, comma-separated (empty — all ESP boards);
 - update interval for the other stats;
 - OLED timeout (0 — never turn off);
 - wake the PC display when the monitor starts;
@@ -101,8 +185,8 @@ Settings are saved in `config.json`; the monitor reads them on startup. If it is
 already running, the **Save** button restarts it with the new values. You can
 close the settings window — the monitor keeps running in the background. The
 **Start monitor** and **Stop monitor** buttons control it manually. **Stop
-monitor** also turns the OLED off immediately; starting the monitor turns the
-screen back on.
+monitor** also turns the OLED off immediately on every connected board; starting
+the monitor turns the screens back on.
 
 Autostart creates an entry in
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` named `PC Monitor ESP32`;
@@ -120,7 +204,8 @@ board updates the CPU and the other blocks according to their own timers.
 
 ### If the board is back in the bootloader
 
-You can reflash MicroPython like this:
+For **ESP32-S3**, you can reflash MicroPython like this (use the matching
+`--chip` and firmware image for other boards):
 
 ```powershell
 python -m esptool --chip esp32s3 --port COM4 erase_flash
@@ -139,18 +224,26 @@ Upload the firmware files with:
 
 ```powershell
 python -m mpremote connect COM4 fs cp esp32-micropython\ssd1306.py :ssd1306.py
+python -m mpremote connect COM4 fs cp esp32-micropython\sh1106.py :sh1106.py
+python -m mpremote connect COM4 fs cp esp32-micropython\sh1107.py :sh1107.py
+python -m mpremote connect COM4 fs cp esp32-micropython\display.json :display.json
 python -m mpremote connect COM4 fs cp esp32-micropython\main.py :main.py
 python -m mpremote connect COM4 reset
 ```
 
+Edit `display.json` for your display size, controller, and pins before copying
+it to the board. If you only use the default SSD1306 128×64 on ESP32-S3, the
+prepared file already works.
+
 ### PC sleep mode
 
 If no data arrives from the PC for more than **3 seconds** (the PC is asleep or
-the monitor is stopped), the board alternates between two animations: a rotating
-wireframe **3D cube** and a scene with a little person firing a beam at a bomb
-(then an explosion). Each scene lasts 8 seconds and repeats; USB is still
-polled. When data returns, the display shows statistics again. The watchdog
-keeps being fed, so the animations are not interrupted by a reboot.
+the monitor is stopped), the board shows a rotating wireframe **3D cube**. On a
+128×64 display it alternates with a scene showing a little person firing a beam
+at a bomb (then an explosion); each scene lasts 8 seconds and repeats. Smaller
+or differently sized displays use the cube scene only. USB is still polled.
+When data returns, the display shows statistics again. The watchdog keeps being
+fed, so the animations are not interrupted by a reboot.
 
 After **60 seconds** without data, the screen turns off (the **Turn display off
 after no data, sec** setting in the settings window; `0` disables it). As soon
@@ -169,10 +262,10 @@ The firmware reboots itself if the USB stream or display drawing throws an
 exception. There is also a watchdog: if the display or communication hangs
 without an exception, the board reboots after 10 seconds. The sender
 `monitor_usb.py` reads the board's responses — its log should contain
-`ESP32: RX OK`, then every 5 responses (about every 2.5 seconds at 0.5 s)
-`ESP32: RX CPU ... TEMP ...` (this confirms that the board is really updating
-the display). `monitor_usb.py` waits for the COM port to appear after a board
-reset.
+`ESP32[COM4]: RX OK`, then every 5 responses (about every 2.5 seconds at 0.5 s)
+`ESP32[COM4]: RX CPU ... TEMP ...` (this confirms that the board is really
+updating the display). `monitor_usb.py` waits for the COM port to appear after a
+board reset.
 
 ## Variant 2: Wi-Fi (Arduino)
 
@@ -231,11 +324,18 @@ arriving, the screen keeps the last values.
   load is `0%` and the temperature is `N/A`. Task Manager may report the
   integrated graphics differently.
 
-## SSD1306 / SH1106
+## SSD1306 / SH1106 / SH1107 / SSD1309
 
-The **SSD1306** driver (address `0x3C`) is currently used. If your display has an
-**SH1106** controller (usually 1.3"), the image may be blank or shifted — you
-need the SH1106 driver.
+The **SSD1306**, **SH1106**, and **SH1107** drivers are included. Select the
+controller in `display.json`:
+
+- `ssd1306` — SSD1306 (also used for SSD1309);
+- `sh1106` — SH1106 (usually 1.3");
+- `sh1107` — SH1107 (128×128 / 128×64);
+- `ssd1309` — alias of the SSD1306 driver.
+
+Address `0x3C` (`60`) is the default; `0x3D` (`61`) is also common. If the
+display is blank, first check the address, then the driver and wiring.
 
 ## About temperatures
 
@@ -256,3 +356,9 @@ need the SH1106 driver.
 - **GPU** is read via `GPUtil` / `nvidia-smi`. Integrated graphics (for example,
   Intel G45) have no separate temperature sensor — the screen shows `N/A`.
 - CPU/GPU load still works without temperature sensors.
+
+## Credits
+
+The SH1107 driver is based on [peter-l5/SH1107](https://github.com/peter-l5/SH1107)
+(MIT license; the license header is preserved in `sh1107.py`). The SSD1306 driver
+is derived from the MicroPython SSD1306 driver.

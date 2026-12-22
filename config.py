@@ -42,7 +42,10 @@ def normalize_config(raw: dict | None) -> dict:
     cfg = DEFAULTS.copy()
     if not isinstance(raw, dict):
         return cfg
-    cfg["port"] = str(raw.get("port", "") or "").strip()
+    port = raw.get("port", "")
+    if isinstance(port, (list, tuple)):
+        port = ",".join(str(item).strip() for item in port if str(item).strip())
+    cfg["port"] = str(port or "").strip()
     try:
         cfg["interval"] = max(0.1, min(10.0, float(raw.get("interval", 0.5))))
     except (TypeError, ValueError):
