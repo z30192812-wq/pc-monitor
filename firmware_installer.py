@@ -12,8 +12,9 @@ from pathlib import Path
 
 from serial.tools import list_ports
 
-APP_DIR = Path(__file__).resolve().parent
-FIRMWARE_DIR = APP_DIR / "esp32-micropython"
+from app_paths import FROZEN, RESOURCE_DIR
+
+FIRMWARE_DIR = RESOURCE_DIR / "esp32-micropython"
 MICROPYTHON_IMAGE = FIRMWARE_DIR / "ESP32_GENERIC_S3-20260824-v1.29.0.bin"
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -35,9 +36,15 @@ class FirmwareError(RuntimeError):
 
 
 def _run_module(args: list[str], timeout: int) -> subprocess.CompletedProcess:
+    if FROZEN:
+        # The frozen app contains mpremote/esptool and runs them in a helper
+        # mode of the same executable.
+        command = [sys.executable, "--" + args[0], *args[1:]]
+    else:
+        command = [sys.executable, "-m", *args]
     try:
         result = subprocess.run(
-            [sys.executable, "-m", *args],
+            command,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -56,6 +63,8 @@ def _run_module(args: list[str], timeout: int) -> subprocess.CompletedProcess:
 
 
 def _module_works(module: str, version_args: list[str]) -> bool:
+    if FROZEN:
+        return True
     try:
         result = subprocess.run(
             [sys.executable, "-m", module, *version_args],

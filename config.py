@@ -5,7 +5,22 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
+from app_paths import DATA_DIR, RESOURCE_DIR
+
+CONFIG_PATH = DATA_DIR / "config.json"
+DEFAULT_CONFIG_PATH = RESOURCE_DIR / "config.json"
+
+# The installer places a default config.json next to the application. Copy it
+# into the per-user data folder on first use.
+if not CONFIG_PATH.exists() and DEFAULT_CONFIG_PATH.exists():
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        CONFIG_PATH.write_text(
+            DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
 DEFAULTS = {
     "port": "",
@@ -105,6 +120,7 @@ def load_config(path: Path | None = None) -> dict:
 def save_config(cfg: dict, path: Path | None = None) -> None:
     target = path or CONFIG_PATH
     data = normalize_config(cfg)
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

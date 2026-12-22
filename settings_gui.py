@@ -21,6 +21,7 @@ from serial.tools import list_ports
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from app_paths import APP_DIR, FROZEN, LOG_PATH, RESOURCE_DIR
 from config import CONFIG_PATH, load_config, save_config
 from display_control import wake_display
 from firmware_installer import (
@@ -31,8 +32,8 @@ from firmware_installer import (
     upload_firmware,
 )
 
-APP_DIR = Path(__file__).resolve().parent
 MONITOR_PATH = APP_DIR / "monitor_usb.py"
+README_PATH = RESOURCE_DIR / "README.md"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "PC Monitor ESP32"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -47,12 +48,18 @@ def monitor_pids() -> list[int]:
             cmdline = proc.info.get("cmdline") or []
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
+        if proc.info["pid"] == os.getpid():
+            continue
+        if FROZEN:
+            exe_name = Path(sys.executable).name.lower()
+            if name == exe_name and "--monitor" in cmdline:
+                result.append(proc.info["pid"])
+            continue
         if not name.startswith("python"):
             continue
         for arg in cmdline:
             if Path(arg).name.lower() == "monitor_usb.py":
-                if proc.info["pid"] != os.getpid():
-                    result.append(proc.info["pid"])
+                result.append(proc.info["pid"])
                 break
     return result
 
@@ -82,13 +89,17 @@ def stop_monitor() -> int:
 
 
 def start_monitor() -> bool:
-    """Start monitor_usb.py without a console window."""
+    """Start the monitor without a console window."""
     if monitor_pids():
         return False
-    log_path = APP_DIR / "monitor-usb.log"
-    log_file = open(log_path, "a", encoding="utf-8", buffering=1)
+    if FROZEN:
+        command = [sys.executable, "--monitor"]
+    else:
+        command = [sys.executable, str(MONITOR_PATH)]
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    log_file = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
     subprocess.Popen(
-        [sys.executable, str(MONITOR_PATH)],
+        command,
         cwd=str(APP_DIR),
         stdin=subprocess.DEVNULL,
         stdout=log_file,
@@ -183,7 +194,10 @@ def set_autostart(enabled: bool) -> tuple[bool, str]:
             winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE
         ) as key:
             if enabled:
-                command = f'"{_pythonw()}" "{MONITOR_PATH}"'
+                if FROZEN:
+                    command = f'"{sys.executable}" --monitor'
+                else:
+                    command = f'"{_pythonw()}" "{MONITOR_PATH}"'
                 winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, command)
             else:
                 try:
@@ -403,7 +417,7 @@ class FirmwareDialog(tk.Toplevel):
         messagebox.showerror("Firmware installation failed", error, parent=self)
 
     def _show_instructions(self) -> None:
-        readme = APP_DIR / "README.md"
+        readme = README_PATH
         if os.name == "nt":
             try:
                 os.startfile(str(readme))

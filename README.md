@@ -7,6 +7,25 @@ The board is currently flashed with **MicroPython** and works over a USB cable:
 Wi-Fi, a router, and the PC's IP address are not needed. The project also
 includes an alternative Wi-Fi variant based on Arduino.
 
+## Windows installer
+
+Download `PC-Monitor-Setup-1.1.0.exe` from the
+[Releases](https://github.com/z30192812-wq/pc-monitor/releases) page. The
+installer:
+
+- needs no Python — the application and firmware tools are bundled;
+- installs per-user to `%LOCALAPPDATA%\Programs\PC Monitor`;
+- creates Start Menu and optional desktop shortcuts;
+- includes the MicroPython firmware, display drivers, and ESP32-S3 image;
+- keeps settings in `%APPDATA%\PC Monitor` (or next to the application if that
+  folder is not writable).
+
+The first run still offers to upload the firmware to the board. If Windows
+shows an unsigned-app warning, choose **More info → Run anyway**; the installer
+is not code-signed.
+
+The source instructions below remain available for development or portable use.
+
 ## Quick start: download and upload
 
 On the **first launch** the settings window offers to install the firmware on
@@ -91,6 +110,8 @@ MicroPython erases all board data, including a previously configured
 - `udp_bridge.py` — LAN broadcast/discovery helper for the Wi-Fi mode.
 - `settings_gui.py` — settings window with monitor start/stop controls.
 - `firmware_installer.py` — first-run firmware upload/flash helpers.
+- `app_entry.py`, `app_paths.py` — frozen Windows entry point and data paths.
+- `packaging/` — PyInstaller/Inno Setup build files, icon, and default config.
 - `settings.bat` — quick launch for the settings window.
 - `config.py`, `config.json` — monitor and window settings.
 - `display_control.py` — wakes and keeps the PC display awake.
@@ -535,6 +556,29 @@ display is blank, first check the address, then the driver and wiring.
 - **GPU** is read via `GPUtil` / `nvidia-smi`. Integrated graphics (for example,
   Intel G45) have no separate temperature sensor — the screen shows `N/A`.
 - CPU/GPU load still works without temperature sensors.
+
+## Building the Windows installer
+
+Build requirements:
+
+- Windows 10/11 x64;
+- Python 3.10+ with the packages from `requirements.txt`;
+- PyInstaller (`python -m pip install pyinstaller`);
+- Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+
+Build from the `pc-monitor` directory:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
+
+The script builds the standalone application with PyInstaller and then the
+installer with Inno Setup. Results:
+
+- `dist\PCMonitor\` — application folder;
+- `dist\PC-Monitor-Setup-1.1.0.exe` — installer.
+
+Use `-SkipInstaller` to build only the application folder.
 
 ## Credits
 

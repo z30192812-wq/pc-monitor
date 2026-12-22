@@ -18,11 +18,11 @@ import argparse
 import json
 import sys
 import time
-from pathlib import Path
 
 import serial
 from serial.tools import list_ports
 
+from app_paths import LOG_PATH
 from config import load_config
 from display_control import start_keep_awake, wake_display
 from stats import collect_stats
@@ -147,7 +147,7 @@ def main() -> int:
     if sys.stdout is None:
         try:
             log_file = open(
-                Path(__file__).resolve().with_name("monitor-usb.log"),
+                LOG_PATH,
                 "a",
                 encoding="utf-8",
                 buffering=1,

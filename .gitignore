@@ -3,6 +3,8 @@ __pycache__/
 .pio/
 monitor-usb.log
 *.log
+build/
+dist/
 esp32-micropython/wifi.json
 .DS_Store
 Thumbs.db
