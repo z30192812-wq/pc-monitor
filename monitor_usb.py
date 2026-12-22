@@ -1,14 +1,15 @@
-"""Send PC statistics to one or more ESP boards over USB (serial port).
+"""Send PC statistics to ESP boards over USB and/or Wi-Fi/UDP.
 
 Run:
     pip install -r requirements.txt
-    python monitor_usb.py            # auto-detects all ESP boards
+    python monitor_usb.py            # USB plus UDP broadcast
     python monitor_usb.py COM3       # or specify the port(s) manually
     python monitor_usb.py COM3,COM4
+    python monitor_usb.py --wifi-only
 
-The script sends a JSON line to every board; the CPU and other update intervals
-are set in config.json (0.5 s by default). The firmware receives it and draws
-it on the OLED.
+The script sends a JSON line to every USB board and broadcasts the same data on
+UDP port 5005 for boards with wifi.json. The CPU and other update intervals are
+set in config.json (0.5 s by default).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from serial.tools import list_ports
 from config import load_config
 from display_control import start_keep_awake, wake_display
 from stats import collect_stats
+from udp_bridge import UdpBridge
 
 BAUD = 115200
 ESP32_USB_VID = 0x303A
@@ -177,6 +179,11 @@ def main() -> int:
         default=cfg.get("cpu_interval", 0.5),
         help="CPU update interval, sec (default from config.json)",
     )
+    parser.add_argument(
+        "--wifi-only",
+        action="store_true",
+        help="Do not use serial ports; broadcast stats over Wi-Fi/UDP only",
+    )
     args = parser.parse_args()
 
     interval = max(0.1, args.interval)
@@ -199,39 +206,58 @@ def main() -> int:
     if cfg.get("keep_pc_display_awake"):
         start_keep_awake()
 
+    bridge = None
+    try:
+        bridge = UdpBridge()
+        print("Wi-Fi broadcast on UDP port 5005.", flush=True)
+    except Exception as exc:
+        print(f"Wi-Fi broadcast unavailable: {exc}", flush=True)
+    if args.wifi_only and bridge is None:
+        print("Wi-Fi-only mode requires UDP port 5005.", flush=True)
+        return 1
+
     # After an ESP32 reset, the port may disappear for a couple of seconds or
     # not be ready yet; wait instead of failing.
     links = {}
     last_error = None
-    while not any(link.ser is not None for link in links.values()):
-        ok, error = open_links(args.port, links)
-        if ok:
-            break
-        message = error or "no serial port available"
-        if message != last_error:
-            print(f"Waiting for port: {message}", flush=True)
-            last_error = message
-        time.sleep(1)
-    if error:
-        print(f"Some ports unavailable: {error}", flush=True)
+    if not args.wifi_only:
+        while not any(link.ser is not None for link in links.values()):
+            ok, error = open_links(args.port, links)
+            if ok:
+                break
+            message = error or "no serial port available"
+            if message != last_error:
+                print(f"Waiting for port: {message}", flush=True)
+                last_error = message
+            time.sleep(1)
+        if error:
+            print(f"Some ports unavailable: {error}", flush=True)
 
-    open_ports = [
-        port for port, link in links.items() if link.ser is not None
-    ]
-    print(
-        f"Sending stats to {', '.join(open_ports)} every "
-        f"{send_interval:.2f} s "
-        f"(CPU every {cpu_interval:.2f} s, other stats every {interval:.2f} s). "
-        "Press Ctrl+C to exit.",
-        flush=True,
-    )
+        open_ports = [
+            port for port, link in links.items() if link.ser is not None
+        ]
+        print(
+            f"Sending stats to {', '.join(open_ports)} every "
+            f"{send_interval:.2f} s "
+            f"(CPU every {cpu_interval:.2f} s, other stats every {interval:.2f} s). "
+            "Press Ctrl+C to exit.",
+            flush=True,
+        )
+    else:
+        print(
+            f"Sending stats over Wi-Fi/UDP every {send_interval:.2f} s "
+            f"(CPU every {cpu_interval:.2f} s, other stats every {interval:.2f} s). "
+            "Press Ctrl+C to exit.",
+            flush=True,
+        )
 
     last_refresh = time.monotonic()
     try:
         while True:
             started = time.monotonic()
-            if started - last_refresh >= 2.0 or not any(
-                link.ser is not None for link in links.values()
+            if not args.wifi_only and (
+                started - last_refresh >= 2.0
+                or not any(link.ser is not None for link in links.values())
             ):
                 open_links(args.port, links)
                 last_refresh = time.monotonic()
@@ -245,6 +271,10 @@ def main() -> int:
             payload = (
                 json.dumps(data, separators=(",", ":")) + "\n"
             ).encode("ascii")
+
+            if bridge is not None:
+                bridge.handle_discovery()
+                bridge.send(payload)
 
             for link in list(links.values()):
                 if link.ser is None:
@@ -276,6 +306,10 @@ def main() -> int:
         for link in links.values():
             send_display_off(link.ser)
             link.close()
+        if bridge is not None:
+            bridge.send(b'{"cmd":"display_off"}\n')
+            time.sleep(0.2)
+            bridge.close()
     return 0
 
 

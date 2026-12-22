@@ -58,7 +58,8 @@ the only file that needs to start automatically at boot.
 ## Files
 
 - `stats.py` — collects PC statistics.
-- `monitor_usb.py` — sends statistics to one or more ESP boards over USB.
+- `monitor_usb.py` — sends statistics to ESP boards over USB and/or Wi-Fi/UDP.
+- `udp_bridge.py` — LAN broadcast/discovery helper for the Wi-Fi mode.
 - `settings_gui.py` — settings window with monitor start/stop controls.
 - `settings.bat` — quick launch for the settings window.
 - `config.py`, `config.json` — monitor and window settings.
@@ -70,6 +71,7 @@ the only file that needs to start automatically at boot.
   - `sh1106.py` — SH1106 driver;
   - `sh1107.py` — SH1107 driver (128×128 / 128×64, based on Peter Lumb's MIT-licensed driver);
   - `display.json` — OLED driver, size, address, rotation, and I2C pins;
+  - `wifi.json.example` — Wi-Fi credentials template for the network mode;
   - `ESP32_GENERIC_S3-20260824-v1.29.0.bin` — MicroPython 1.29.0 image for
     ESP32-S3 (other boards need their own MicroPython build).
 - `esp32-usb/` — alternative Arduino firmware (PlatformIO).
@@ -215,6 +217,40 @@ The same list can be passed on the command line:
 ```powershell
 python monitor_usb.py COM4,COM5
 ```
+
+### Wi-Fi / UDP mode
+
+The board can also receive statistics over the local network, without a COM
+port or a hard-coded PC IP address.
+
+1. Copy `wifi.json.example` to `esp32-micropython/wifi.json` and set your SSID
+   and password.
+2. Upload it to the board as `wifi.json`:
+
+   ```powershell
+   python -m mpremote connect COM4 fs cp esp32-micropython\wifi.json :wifi.json
+   ```
+
+3. Start the PC sender:
+
+   ```powershell
+   python monitor_usb.py
+   ```
+
+   Use `--wifi-only` if the board is not connected over USB at all:
+
+   ```powershell
+   python monitor_usb.py --wifi-only
+   ```
+
+The PC broadcasts the JSON statistics on UDP port **5005**. On startup the
+board broadcasts `PCMON_DISCOVER`; the PC answers `PCMON_HERE`, and the board
+prints `PC FOUND`. The board listens on the same port, so no PC IP is needed.
+
+USB and Wi-Fi can both be enabled. If `wifi.json` is present and Wi-Fi data is
+arriving, the board uses it and ignores duplicate USB updates; if Wi-Fi is not
+configured or stops working, USB remains active. Windows Firewall may ask for
+permission for UDP port 5005 — allow it on private networks.
 
 ### Settings window
 

@@ -120,6 +120,74 @@ def _make_i2c(sda, scl):
         return SoftI2C(sda=Pin(sda), scl=Pin(scl), freq=400000)
 
 
+def _load_wifi_config():
+    """Return (ssid, password) from wifi.json, or None if not configured."""
+    try:
+        with open("wifi.json") as f:
+            raw = json.load(f)
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    ssid = str(raw.get("ssid") or "")
+    password = str(raw.get("password") or "")
+    if not ssid or ssid.upper() == "YOUR_WIFI":
+        return None
+    return ssid, password
+
+
+def _start_wifi(cfg):
+    """Join Wi-Fi and listen for UDP stats broadcasts on port 5005."""
+    if not cfg:
+        return None
+    try:
+        import network
+        import socket
+    except ImportError:
+        print("WiFi unavailable")
+        return None
+    global wifi_wlan
+    ssid, password = cfg
+    try:
+        wifi_wlan = network.WLAN(network.STA_IF)
+        wifi_wlan.active(True)
+        if not wifi_wlan.isconnected():
+            wifi_wlan.connect(ssid, password)
+            deadline = time.ticks_ms() + 15000
+            while not wifi_wlan.isconnected():
+                if time.ticks_diff(time.ticks_ms(), deadline) >= 0:
+                    break
+                time.sleep(0.25)
+        if not wifi_wlan.isconnected():
+            print("WIFI FAIL", ssid)
+            return None
+        print("WIFI OK", wifi_wlan.ifconfig()[0])
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            except Exception:
+                pass
+            sock.bind(("", 5005))
+            sock.setblocking(False)
+            try:
+                sock.sendto(b"PCMON_DISCOVER", ("255.255.255.255", 5005))
+            except Exception:
+                pass
+            return sock
+        except Exception as exc:
+            print("WIFI FAIL", exc)
+            try:
+                sock.close()
+            except Exception:
+                pass
+            return None
+    except Exception as exc:
+        print("WIFI FAIL", exc)
+        return None
+
+
 def _init_display(cfg):
     i2c = _make_i2c(cfg["sda"], cfg["scl"])
     width = cfg["width"]
@@ -699,6 +767,7 @@ except Exception:
         wdt = None
 draw_count = 0
 last_data = time.ticks_ms()
+last_wifi_data = None
 sleeping = False
 sleep_start = 0
 sleep_scene = -1
@@ -707,11 +776,19 @@ sleep_scene = -1
 display_sleep_after_ms = 0
 display_off = False
 
-# Poll USB without blocking: while there is no data, animations can be drawn,
-# and as soon as a line arrives, return to the normal screen.
+# Optional Wi-Fi mode: wifi.json enables UDP reception. USB stays active
+# regardless, so the board can use either source.
+wifi_wlan = None
+wifi_sock = _start_wifi(_load_wifi_config())
+
+# Poll USB (and the Wi-Fi socket, if configured) without blocking: while there
+# is no data, animations can be drawn, and as soon as a line arrives, return
+# to the normal screen.
 try:
     poller = uselect.poll()
     poller.register(sys.stdin, uselect.POLLIN)
+    if wifi_sock is not None:
+        poller.register(wifi_sock, uselect.POLLIN)
 except Exception:
     poller = None
 
@@ -729,9 +806,42 @@ try:
         now = time.ticks_ms()
 
         if events:
-            line = sys.stdin.readline()
+            line = None
+            line_source = None
+            if poller is not None:
+                for source, event in events:
+                    if source is sys.stdin:
+                        line = sys.stdin.readline()
+                        line_source = "usb"
+                    elif wifi_sock is not None and source is wifi_sock:
+                        try:
+                            packet, _addr = wifi_sock.recvfrom(2048)
+                            line = packet.decode("utf-8", "replace")
+                            line_source = "wifi"
+                        except Exception:
+                            line = None
+                    if line:
+                        break
+            else:
+                line = sys.stdin.readline()
+                line_source = "usb"
             if not line:
                 continue
+            line = line.strip()
+            if line == "PCMON_HERE":
+                print("PC FOUND")
+                continue
+            # If Wi-Fi is configured and delivering data, prefer it over USB
+            # so the same statistics are not drawn twice.
+            if (
+                line_source == "usb"
+                and wifi_sock is not None
+                and last_wifi_data is not None
+                and time.ticks_diff(now, last_wifi_data) < 3000
+            ):
+                continue
+            if line_source == "wifi":
+                last_wifi_data = now
             try:
                 data = json.loads(line)
             except Exception:
