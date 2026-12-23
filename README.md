@@ -1,11 +1,26 @@
-# PC Monitor on ESP32 + OLED
+# PC Monitor on ESP32 + OLED / TFT
 
-The display shows CPU load, RAM, GPU, and CPU/GPU temperatures. By default,
-data is sent from the PC to the ESP32 twice per second.
+[English](README.md) | [Русский](README.ru.md)
 
-The board is currently flashed with **MicroPython** and works over a USB cable:
-Wi-Fi, a router, and the PC's IP address are not needed. The project also
-includes an alternative Wi-Fi variant based on Arduino.
+[![Release](https://img.shields.io/github/v/release/z30192812-wq/pc-monitor?style=flat-square)](https://github.com/z30192812-wq/pc-monitor/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=flat-square)](#windows-installer)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square)](#quick-start-download-and-upload)
+
+[![Download installer](https://img.shields.io/badge/Download-Windows%20installer-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/z30192812-wq/pc-monitor/releases/latest)
+
+![PC Monitor](docs/social-preview.png)
+
+A small, practical hardware monitor: the PC sends CPU, RAM, GPU, temperatures,
+graphs, and extra metrics to an **ESP32** over USB or Wi-Fi, and the board draws
+them on an **OLED or color TFT**. The Windows application includes a first-run
+firmware installer, so you do not need to use `mpremote` by hand.
+
+The board runs **MicroPython**. USB works without a router or IP address; an
+optional Wi-Fi/UDP mode and an Arduino Wi-Fi variant are also included.
+
+**If this project is useful, please give it a ⭐ — it helps other people find
+it.** Contributions, display tests, and board reports are welcome.
 
 ## Windows installer
 
@@ -25,6 +40,16 @@ shows an unsigned-app warning, choose **More info → Run anyway**; the installe
 is not code-signed.
 
 The source instructions below remain available for development or portable use.
+
+## Screenshots
+
+| Settings | Display view |
+|---|---|
+| <img src="docs/settings.png" width="360" alt="PC Monitor settings window"> | <img src="docs/view.png" width="360" alt="Display item toggles"> |
+
+| First-run firmware installer |
+|---|
+| <img src="docs/setup.png" width="360" alt="Install firmware dialog"> |
 
 ## Quick start: download and upload
 
