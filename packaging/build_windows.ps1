@@ -62,7 +62,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed"
 }
 
-$setup = Join-Path $distRoot "PC-Monitor-Setup-1.1.0.exe"
+$setup = Join-Path $distRoot "PC-Monitor-Setup-1.2.0.exe"
 Write-Host "Application: $distApp"
 Write-Host "Installer:  $setup"
 

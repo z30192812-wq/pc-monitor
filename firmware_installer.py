@@ -17,6 +17,8 @@ from app_paths import FROZEN, RESOURCE_DIR
 FIRMWARE_DIR = RESOURCE_DIR / "esp32-micropython"
 MICROPYTHON_IMAGE = FIRMWARE_DIR / "ESP32_GENERIC_S3-20260824-v1.29.0.bin"
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+ESP32_USB_VID = 0x303A
+USB_SERIAL_VIDS = {0x1A86, 0x10C4, 0x0403, 0x067B}
 
 UPLOAD_FILES = (
     "ssd1306.py",
@@ -103,19 +105,15 @@ def serial_ports() -> list[tuple[str, str]]:
 
 def board_ports() -> list[str]:
     """Likely ESP ports, in preference order."""
-    ports = serial_ports()
-    esp = [device for device, _ in ports if _is_esp(device)]
+    ports = list(list_ports.comports())
+    esp = [p.device for p in ports if p.vid == ESP32_USB_VID]
     if esp:
         return esp
-    candidates = [device for device, _ in ports if device.upper() != "COM1"]
+    bridges = [p.device for p in ports if p.vid in USB_SERIAL_VIDS]
+    if len(bridges) == 1:
+        return bridges
+    candidates = [p.device for p in ports if p.device.upper() != "COM1"]
     return candidates if len(candidates) == 1 else []
-
-
-def _is_esp(device: str) -> bool:
-    for port in list_ports.comports():
-        if port.device == device:
-            return port.vid == 0x303A
-    return False
 
 
 def preferred_port() -> str:

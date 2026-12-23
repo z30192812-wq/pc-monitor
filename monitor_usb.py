@@ -30,6 +30,8 @@ from udp_bridge import UdpBridge
 
 BAUD = 115200
 ESP32_USB_VID = 0x303A
+# Common USB-UART bridges used by ESP32 boards without native USB.
+USB_SERIAL_VIDS = {0x1A86, 0x10C4, 0x0403, 0x067B}
 
 
 def find_ports(explicit: str | None) -> list[str]:
@@ -52,6 +54,11 @@ def find_ports(explicit: str | None) -> list[str]:
     esp_ports = [p.device for p in ports if p.vid == ESP32_USB_VID]
     if esp_ports:
         return esp_ports
+
+    # Boards with a USB-UART bridge (CH340, CP210x, FTDI, PL2303).
+    bridge_ports = [p.device for p in ports if p.vid in USB_SERIAL_VIDS]
+    if len(bridge_ports) == 1:
+        return bridge_ports
 
     candidates = [p.device for p in ports if p.device.upper() != "COM1"]
     if len(candidates) == 1:

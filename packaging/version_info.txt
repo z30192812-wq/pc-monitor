@@ -17,11 +17,11 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'PC Monitor'),
             StringStruct('FileDescription', 'PC Monitor for ESP32'),
-            StringStruct('FileVersion', '1.1.0.0'),
+            StringStruct('FileVersion', '1.2.0.0'),
             StringStruct('InternalName', 'PCMonitor'),
             StringStruct('OriginalFilename', 'PCMonitor.exe'),
             StringStruct('ProductName', 'PC Monitor'),
-            StringStruct('ProductVersion', '1.1.0')
+            StringStruct('ProductVersion', '1.2.0')
           ]
         )
       ]

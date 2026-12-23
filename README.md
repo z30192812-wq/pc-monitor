@@ -24,13 +24,19 @@ it.** Contributions, display tests, and board reports are welcome.
 
 ## Windows installer
 
-Download `PC-Monitor-Setup-1.1.0.exe` from the
+Download `PC-Monitor-Setup-1.2.0.exe` from the
 [Releases](https://github.com/z30192812-wq/pc-monitor/releases) page. The
 installer:
 
 - needs no Python — the application and firmware tools are bundled;
 - installs per-user to `%LOCALAPPDATA%\Programs\PC Monitor`;
 - creates Start Menu and optional desktop shortcuts;
+- can start the monitor automatically after Windows signs in (enabled by
+  default; uncheck **Start the monitor automatically** during setup if you do
+  not want it);
+- finds ESP32 boards automatically — leave **COM ports** empty and the monitor
+  scans for Espressif USB devices, common USB-UART bridges, and reconnects
+  when the board reappears;
 - includes the MicroPython firmware, display drivers, and ESP32-S3 image;
 - keeps settings in `%APPDATA%\PC Monitor` (or next to the application if that
   folder is not writable).
@@ -601,7 +607,7 @@ The script builds the standalone application with PyInstaller and then the
 installer with Inno Setup. Results:
 
 - `dist\PCMonitor\` — application folder;
-- `dist\PC-Monitor-Setup-1.1.0.exe` — installer.
+- `dist\PC-Monitor-Setup-1.2.0.exe` — installer.
 
 Use `-SkipInstaller` to build only the application folder.
 
